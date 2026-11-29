@@ -139,7 +139,7 @@ func nullable(s string) *string {
 
 func (s *Service) Revoke(ctx context.Context, q database.Querier, userID string, opts RevokeOpts) (int, error) {
 	rows, err := q.Query(ctx, `
-		UPDATE sessions SET revoked_at = now()
+		UPDATE sessions SET revoked_at = now(), client_key = NULL
 		WHERE user_id = $1 AND revoked_at IS NULL AND ($2::uuid IS NULL OR id = $2) AND ($3::uuid IS NULL OR id <> $3)
 		RETURNING id, unlock_device`, userID, nullable(opts.ID), nullable(opts.Except))
 	if err != nil {

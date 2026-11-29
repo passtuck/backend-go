@@ -407,3 +407,19 @@ func TestAccountTheme(t *testing.T) {
 		t.Fatalf("theme = %v, want dark", got)
 	}
 }
+
+func TestSessionKeyFollowsTheSession(t *testing.T) {
+	e := newEnv(t)
+	u := e.register("leo")
+	ext := e.expect(e.call("POST", "/api/sessions/extension", u.token, map[string]any{}), 200, "extension session").body["token"].(string)
+	e.expect(e.call("GET", "/api/sessions/current/key", ext, nil), 404, "no key yet")
+	e.expect(e.call("PUT", "/api/sessions/current/key", ext, map[string]any{"key": "short"}), 400, "malformed key")
+	key := b64(32)
+	e.expect(e.call("PUT", "/api/sessions/current/key", ext, map[string]any{"key": key}), 200, "store key")
+	if got := e.expect(e.call("GET", "/api/sessions/current/key", ext, nil), 200, "read key").body["key"]; got != key {
+		t.Fatalf("key = %v, want the stored one", got)
+	}
+	e.expect(e.call("GET", "/api/sessions/current/key", u.token, nil), 404, "another session of the same user cannot read it")
+	e.expect(e.call("POST", "/api/auth/logout", ext, map[string]any{}), 200, "logout")
+	e.expect(e.call("GET", "/api/sessions/current/key", ext, nil), 401, "key is gone with the session")
+}

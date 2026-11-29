@@ -265,3 +265,4 @@ ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS challenge text;
 ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS challenge_at timestamptz;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS theme text CHECK (theme IN ('system', 'light', 'dark'));
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS client_key text;

@@ -9,6 +9,8 @@ import (
 
 func (s *Server) extensionRoutes(r *httpx.Router) {
 	r.Handle("POST /api/sessions/extension", s.createExtensionSession, httpx.Limit(10))
+	r.Handle("PUT /api/sessions/current/key", s.setSessionKey, httpx.Limit(20))
+	r.Handle("GET /api/sessions/current/key", s.sessionKey, httpx.Limit(30))
 }
 
 func (s *Server) createExtensionSession(w http.ResponseWriter, r *http.Request) error {
@@ -38,4 +40,31 @@ func (s *Server) createExtensionSession(w http.ResponseWriter, r *http.Request) 
 		"protectedPrivateKey": u.protectedPrivateKey,
 		"locale":              u.locale,
 	})
+}
+
+func (s *Server) setSessionKey(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Key string `json:"key"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if err := httpx.Require(len(b.Key) == 44 && httpx.IsB64(b.Key)); err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(r.Context(), `UPDATE sessions SET client_key = $1 WHERE id = $2 AND user_id = $3`, b.Key, httpx.SessionID(r), me(r)); err != nil {
+		return err
+	}
+	return ok(w)
+}
+
+func (s *Server) sessionKey(w http.ResponseWriter, r *http.Request) error {
+	var key *string
+	if err := s.DB.QueryRow(r.Context(), `SELECT client_key FROM sessions WHERE id = $1 AND user_id = $2`, httpx.SessionID(r), me(r)).Scan(&key); err != nil {
+		return err
+	}
+	if key == nil {
+		return httpx.ErrNotFound
+	}
+	return reply(w, 200, map[string]any{"key": *key})
 }
