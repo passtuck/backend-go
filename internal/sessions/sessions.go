@@ -22,13 +22,16 @@ type Service struct {
 	db      *database.DB
 	signer  *security.Signer
 	hub     *events.Hub
+	idle    time.Duration
 	mu      sync.Mutex
 	touched map[string]time.Time
 }
 
-func New(db *database.DB, signer *security.Signer, hub *events.Hub) *Service {
-	return &Service{db: db, signer: signer, hub: hub, touched: map[string]time.Time{}}
+func New(db *database.DB, signer *security.Signer, hub *events.Hub, idle time.Duration) *Service {
+	return &Service{db: db, signer: signer, hub: hub, idle: idle, touched: map[string]time.Time{}}
 }
+
+func (s *Service) IdleSeconds() float64 { return s.idle.Seconds() }
 
 func NewUUID() string {
 	var b [16]byte
@@ -93,8 +96,9 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (string, st
 	if !ok || time.Since(last) > touchInterval {
 		tag, err := s.db.Exec(ctx, `
 			UPDATE sessions SET last_seen_at = now(), ip = $3
-			WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()`,
-			claims.SessionID, claims.UserID, httpx.ClientIP(r))
+			WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()
+			  AND last_seen_at > now() - make_interval(secs => $4)`,
+			claims.SessionID, claims.UserID, httpx.ClientIP(r), s.idle.Seconds())
 		if err != nil {
 			return "", "", err
 		}
@@ -105,6 +109,18 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (string, st
 		s.mark(claims.SessionID)
 	}
 	return claims.UserID, claims.SessionID, nil
+}
+
+func (s *Service) Touch(ctx context.Context, sessionID string) {
+	s.mu.Lock()
+	last, ok := s.touched[sessionID]
+	s.mu.Unlock()
+	if ok && time.Since(last) < touchInterval {
+		return
+	}
+	if _, err := s.db.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1 AND revoked_at IS NULL`, sessionID); err == nil {
+		s.mark(sessionID)
+	}
 }
 
 type RevokeOpts struct {

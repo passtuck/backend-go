@@ -99,7 +99,8 @@ type sessionView struct {
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.DB.Query(r.Context(), `
 		SELECT id, kind, ip, user_agent, created_at, last_seen_at FROM sessions
-		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY last_seen_at DESC`, me(r))
+		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() AND last_seen_at > now() - make_interval(secs => $2)
+		ORDER BY last_seen_at DESC`, me(r), s.Sessions.IdleSeconds())
 	if err != nil {
 		return err
 	}

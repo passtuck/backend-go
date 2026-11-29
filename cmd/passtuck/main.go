@@ -74,7 +74,7 @@ func run() error {
 	}
 
 	hub := events.NewHub(db, log)
-	sessionService := sessions.New(db, security.NewSigner(signingKey, cfg.TokenTTL), hub)
+	sessionService := sessions.New(db, security.NewSigner(signingKey, cfg.TokenTTL), hub, cfg.SessionIdle)
 	server := api.New(api.Deps{
 		Config:         cfg,
 		DB:             db,

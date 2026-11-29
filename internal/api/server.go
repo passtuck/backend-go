@@ -105,6 +105,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) error {
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return nil
 			}
+			s.Sessions.Touch(r.Context(), httpx.SessionID(r))
 			flusher.Flush()
 		case e := <-ch:
 			data, _ := json.Marshal(e)

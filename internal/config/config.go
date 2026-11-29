@@ -18,6 +18,7 @@ type Config struct {
 	TrustProxy     bool
 	IconFallback   bool
 	TokenTTL       time.Duration
+	SessionIdle    time.Duration
 	LogLevel       string
 }
 
@@ -25,6 +26,10 @@ func Load() (Config, error) {
 	ttl, err := parseDuration(env("TOKEN_TTL", "8h"))
 	if err != nil {
 		return Config{}, fmt.Errorf("TOKEN_TTL: %w", err)
+	}
+	idle, err := parseDuration(env("SESSION_IDLE", "30m"))
+	if err != nil {
+		return Config{}, fmt.Errorf("SESSION_IDLE: %w", err)
 	}
 	port, err := strconv.Atoi(env("PORT", "8080"))
 	if err != nil || port <= 0 || port > 65535 {
@@ -45,6 +50,7 @@ func Load() (Config, error) {
 		TrustProxy:     os.Getenv("TRUST_PROXY") == "true",
 		IconFallback:   os.Getenv("ICON_FALLBACK") != "off",
 		TokenTTL:       ttl,
+		SessionIdle:    idle,
 		LogLevel:       env("LOG_LEVEL", "info"),
 	}, nil
 }
