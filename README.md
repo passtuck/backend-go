@@ -36,6 +36,7 @@
 - [Testing](#testing)
 - [Footprint](#footprint)
 - [Security](#security)
+- [Code of conduct](#code-of-conduct)
 - [License](#license)
 
 ## Overview
@@ -242,6 +243,10 @@ Memory grows temporarily during sign-ins, because every scrypt verification uses
 ## Security
 
 Please do not report vulnerabilities in public issues. See [SECURITY.md](SECURITY.md) for how to report them privately.
+
+## Code of conduct
+
+Everyone taking part in issues and discussions is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
