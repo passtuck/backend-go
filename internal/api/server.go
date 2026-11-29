@@ -64,6 +64,7 @@ func (s *Server) routes() {
 	r.Handle("GET /api/icon/{domain}", s.icon)
 	s.authRoutes(r)
 	s.accountRoutes(r)
+	s.extensionRoutes(r)
 	s.orgRoutes(r)
 	s.vaultRoutes(r)
 	s.changeRoutes(r)
