@@ -107,8 +107,11 @@ func ResolveIP(trustProxy bool) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := remoteIP(r.RemoteAddr)
 			if trustProxy {
-				if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-					ip = strings.TrimSpace(strings.Split(fwd, ",")[0])
+				if hops := r.Header.Values("X-Forwarded-For"); len(hops) > 0 {
+					parts := strings.Split(hops[len(hops)-1], ",")
+					if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
+						ip = last
+					}
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ipKey, ip)))

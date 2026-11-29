@@ -32,18 +32,29 @@ type Deps struct {
 	PreloginSecret string
 }
 
+const (
+	loginFailWindow = 15 * time.Minute
+	maxLoginFails   = 10
+)
+
 type Server struct {
 	Deps
-	router *httpx.Router
+	router     *httpx.Router
+	loginFails *httpx.RateLimiter
 }
 
 func New(d Deps) *Server {
-	s := &Server{Deps: d, router: httpx.NewRouter(d.Sessions, d.Log)}
+	s := &Server{Deps: d, router: httpx.NewRouter(d.Sessions, d.Log), loginFails: httpx.NewRateLimiter(loginFailWindow)}
 	s.routes()
 	return s
 }
 
 func (s *Server) Limiter() *httpx.RateLimiter { return s.router.Limiter() }
+
+func (s *Server) Sweep() {
+	s.router.Limiter().Sweep()
+	s.loginFails.Sweep()
+}
 
 func (s *Server) Handler() http.Handler {
 	mux := s.router.Mux()

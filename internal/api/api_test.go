@@ -99,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	key, _ := base64.StdEncoding.DecodeString(signingKey)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := events.NewHub(testDB, log)
-	cfg := config.Config{AppName: "Passtuck", TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}}
+	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}}
 	server := New(Deps{
 		Config:         cfg,
 		DB:             testDB,
@@ -380,4 +380,17 @@ func TestPasskeyUnlockIsSingleUse(t *testing.T) {
 	tampered := assertion()
 	tampered["signature"] = enc([]byte("not a signature"))
 	e.expect(e.call("POST", "/api/unlock-devices/"+id+"/unlock", "", map[string]any{"passkey": tampered}), 401, "bad signature")
+}
+
+func TestLoginLockoutPerAccount(t *testing.T) {
+	e := newEnv(t)
+	u := e.register("ivan")
+	wrong := map[string]any{"email": u.email, "authHash": b64(32)}
+	for i := 0; i < maxLoginFails; i++ {
+		e.expect(e.call("POST", "/api/auth/login", "", wrong, "X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+1)), 401, "wrong password")
+	}
+	right := map[string]any{"email": u.email, "authHash": u.authHash}
+	e.expect(e.call("POST", "/api/auth/login", "", right, "X-Forwarded-For", "198.51.100.7"), 429, "correct password while the account is locked")
+	other := e.register("judy")
+	e.expect(e.call("POST", "/api/auth/login", "", map[string]any{"email": other.email, "authHash": other.authHash}, "X-Forwarded-For", "198.51.100.8"), 200, "other accounts are not affected")
 }

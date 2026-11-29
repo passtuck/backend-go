@@ -186,6 +186,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
+	if s.loginFails.Exceeded(email, maxLoginFails) {
+		security.BurnTime(b.AuthHash)
+		return httpx.ErrRateLimited
+	}
 	var u struct {
 		id, authHash, protectedKey, publicKey, protectedPrivateKey, policy string
 		totpSecret, locale                                                 *string
@@ -199,12 +203,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		Scan(&u.id, &u.authHash, &u.protectedKey, &u.publicKey, &u.protectedPrivateKey, &u.totpSecret, &u.lastStep, &u.locale, &u.policy, &u.knownIP)
 	if err == pgx.ErrNoRows {
 		security.BurnTime(b.AuthHash)
+		s.loginFails.Allow(email, maxLoginFails)
 		return httpx.Fail(401, "invalid_credentials")
 	}
 	if err != nil {
 		return err
 	}
 	if !security.VerifySecret(b.AuthHash, u.authHash) {
+		s.loginFails.Allow(email, maxLoginFails)
 		return httpx.Fail(401, "invalid_credentials")
 	}
 	if u.totpSecret != nil {

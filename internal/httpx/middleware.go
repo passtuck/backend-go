@@ -21,6 +21,7 @@ func Chain(h http.Handler, middleware ...func(http.Handler) http.Handler) http.H
 type headerWriter struct {
 	http.ResponseWriter
 	api     bool
+	https   bool
 	written bool
 	status  int
 }
@@ -38,6 +39,9 @@ func (w *headerWriter) WriteHeader(status int) {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if w.https {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		if w.api && h.Get("Cache-Control") == "" {
 			h.Set("Cache-Control", "no-store")
 		}
@@ -65,7 +69,7 @@ func (w *headerWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&headerWriter{ResponseWriter: w, api: strings.HasPrefix(r.URL.Path, "/api/")}, r)
+		next.ServeHTTP(&headerWriter{ResponseWriter: w, api: strings.HasPrefix(r.URL.Path, "/api/"), https: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"}, r)
 	})
 }
 

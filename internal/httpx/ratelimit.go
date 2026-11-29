@@ -34,6 +34,13 @@ func (l *RateLimiter) Allow(key string, max int) bool {
 	return b.count <= max
 }
 
+func (l *RateLimiter) Exceeded(key string, max int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	return ok && l.now().Sub(b.start) < l.window && b.count >= max
+}
+
 func (l *RateLimiter) Sweep() {
 	l.mu.Lock()
 	defer l.mu.Unlock()

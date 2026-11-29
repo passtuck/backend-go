@@ -120,3 +120,29 @@ func TestCORSAllowsExtensions(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveIPUsesTheProxyAddedHop(t *testing.T) {
+	var got string
+	h := ResolveIP(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = ClientIP(r) }))
+	cases := []struct {
+		name   string
+		header []string
+		want   string
+	}{
+		{"single hop", []string{"198.51.100.7"}, "198.51.100.7"},
+		{"spoofed first hop", []string{"10.0.0.1, 198.51.100.7"}, "198.51.100.7"},
+		{"repeated header", []string{"10.0.0.1", "198.51.100.7"}, "198.51.100.7"},
+		{"no header", nil, "192.0.2.1"},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "192.0.2.1:1234"
+		for _, v := range c.header {
+			req.Header.Add("X-Forwarded-For", v)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if got != c.want {
+			t.Errorf("%s: client IP %q, want %q", c.name, got, c.want)
+		}
+	}
+}

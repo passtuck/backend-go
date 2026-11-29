@@ -86,7 +86,7 @@ func (s *Server) getAvatar(w http.ResponseWriter, r *http.Request) error {
 		var shared bool
 		if err := s.DB.QueryRow(ctx, `
 			SELECT EXISTS (SELECT 1 FROM org_members a JOIN org_members b ON a.org_id = b.org_id
-			WHERE a.user_id = $1 AND b.user_id = $2 AND a.status <> 'removed')`, me(r), userID).Scan(&shared); err != nil {
+			WHERE a.user_id = $1 AND b.user_id = $2 AND a.status <> 'removed' AND b.status <> 'removed')`, me(r), userID).Scan(&shared); err != nil {
 			return err
 		}
 		if !shared {

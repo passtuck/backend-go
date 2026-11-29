@@ -95,7 +95,7 @@ func run() error {
 			log.Error("clean up sessions", "error", err)
 		}
 	}, time.Hour)
-	go runJobs(ctx, log, func(context.Context) { server.Limiter().Sweep() }, time.Minute)
+	go runJobs(ctx, log, func(context.Context) { server.Sweep() }, time.Minute)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
