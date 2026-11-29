@@ -59,9 +59,9 @@ func env(key, fallback string) string {
 func defaultWebDist() string {
 	exe, err := os.Executable()
 	if err != nil {
-		return "../frontend/dist"
+		return "../app/dist"
 	}
-	return filepath.Join(filepath.Dir(exe), "..", "frontend", "dist")
+	return filepath.Join(filepath.Dir(exe), "..", "app", "dist")
 }
 
 func parseDuration(s string) (time.Duration, error) {
