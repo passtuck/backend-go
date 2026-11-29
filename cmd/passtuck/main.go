@@ -1,0 +1,178 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/passtuck/backend-go/internal/access"
+	"github.com/passtuck/backend-go/internal/api"
+	"github.com/passtuck/backend-go/internal/breach"
+	"github.com/passtuck/backend-go/internal/config"
+	"github.com/passtuck/backend-go/internal/database"
+	"github.com/passtuck/backend-go/internal/events"
+	"github.com/passtuck/backend-go/internal/icons"
+	"github.com/passtuck/backend-go/internal/permissions"
+	"github.com/passtuck/backend-go/internal/security"
+	"github.com/passtuck/backend-go/internal/sessions"
+)
+
+var version = "dev"
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(version)
+		return
+	}
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "passtuck:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log := newLogger(cfg.LogLevel)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	db, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx, log, permissions.MigrateLegacy); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
+	jwtSecret, err := db.Secret(ctx, "jwt")
+	if err != nil {
+		return fmt.Errorf("load signing key: %w", err)
+	}
+	signingKey, err := base64.StdEncoding.DecodeString(jwtSecret)
+	if err != nil {
+		return fmt.Errorf("decode signing key: %w", err)
+	}
+	preloginSecret, err := db.Secret(ctx, "prelogin")
+	if err != nil {
+		return fmt.Errorf("load prelogin secret: %w", err)
+	}
+
+	hub := events.NewHub(db, log)
+	sessionService := sessions.New(db, security.NewSigner(signingKey, cfg.TokenTTL), hub)
+	server := api.New(api.Deps{
+		Config:         cfg,
+		DB:             db,
+		Guard:          access.NewGuard(db, hub),
+		Hub:            hub,
+		Sessions:       sessionService,
+		Icons:          icons.New(db, cfg.IconFallback),
+		Breach:         breach.New(),
+		Log:            log,
+		PreloginSecret: preloginSecret,
+	})
+
+	go runJobs(ctx, log, func(ctx context.Context) {
+		if err := api.PurgeTrash(ctx, db); err != nil {
+			log.Error("purge trash", "error", err)
+		}
+		if err := sessionService.Cleanup(ctx); err != nil {
+			log.Error("clean up sessions", "error", err)
+		}
+	}, time.Hour)
+	go runJobs(ctx, log, func(context.Context) { server.Limiter().Sweep() }, time.Minute)
+
+	httpServer := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           server.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("server listening", "addr", cfg.Addr, "version", version)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return httpServer.Shutdown(shutdownCtx)
+}
+
+func healthcheck() int {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	res, err := client.Get("http://127.0.0.1:" + port + "/api/health")
+	if err != nil {
+		return 1
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
+}
+
+func runJobs(ctx context.Context, log *slog.Logger, job func(context.Context), every time.Duration) {
+	defer func() {
+		if v := recover(); v != nil {
+			log.Error("background job panicked", "panic", v)
+		}
+	}()
+	job(ctx)
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			job(ctx)
+		}
+	}
+}
+
+func newLogger(level string) *slog.Logger {
+	var l slog.Level
+	switch strings.ToLower(level) {
+	case "debug", "trace":
+		l = slog.LevelDebug
+	case "warn":
+		l = slog.LevelWarn
+	case "error", "fatal":
+		l = slog.LevelError
+	default:
+		l = slog.LevelInfo
+	}
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: l}))
+}

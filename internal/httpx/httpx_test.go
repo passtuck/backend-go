@@ -1,0 +1,101 @@
+package httpx
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNormalizeEmail(t *testing.T) {
+	valid := map[string]string{
+		"  Max@Example.COM ": "max@example.com",
+		"a.b+tag@mail.co.uk": "a.b+tag@mail.co.uk",
+	}
+	for in, want := range valid {
+		got, ok := NormalizeEmail(in)
+		if !ok || got != want {
+			t.Errorf("NormalizeEmail(%q) = %q %v, want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"plain", "@example.com", "a..b@example.com", ".a@example.com", "a@localhost", "a@b.c", "a.@example.com"} {
+		if _, ok := NormalizeEmail(in); ok {
+			t.Errorf("%q must be rejected", in)
+		}
+	}
+}
+
+func TestFormats(t *testing.T) {
+	if !IsCipher("v1.aGVsbG8=.d29ybGQ=") || IsCipher("v2.a.b") || IsCipher("v1.a") {
+		t.Error("cipher format check is wrong")
+	}
+	if !IsSealed("s1.a.b.c") || IsSealed("s1.a.b") {
+		t.Error("sealed format check is wrong")
+	}
+	if !IsUUID("0b9e7a3a-5e0f-4c4a-9a8e-1f2d3c4b5a69") || IsUUID("not-a-uuid") {
+		t.Error("uuid check is wrong")
+	}
+	if !IsCode(" 123456 ") || IsCode("12345a") {
+		t.Error("code check is wrong")
+	}
+	if !(KDF{Alg: "argon2id", MemoryKiB: 65536, Iterations: 3, Parallelism: 1}).Valid() || (KDF{Alg: "argon2id", MemoryKiB: 1024, Iterations: 3, Parallelism: 1}).Valid() {
+		t.Error("kdf validation is wrong")
+	}
+}
+
+func TestTimeMatchesJavaScriptISOString(t *testing.T) {
+	ts := time.Date(2026, 11, 29, 10, 2, 3, 456_789_000, time.FixedZone("EET", 2*3600))
+	b, _ := json.Marshal(TimeOf(ts))
+	if string(b) != `"2026-11-29T08:02:03.456Z"` {
+		t.Errorf("got %s", b)
+	}
+}
+
+func TestRateLimiter(t *testing.T) {
+	l := NewRateLimiter(time.Minute)
+	now := time.Unix(1_000, 0)
+	l.now = func() time.Time { return now }
+	for i := 0; i < 3; i++ {
+		if !l.Allow("k", 3) {
+			t.Fatalf("request %d must pass", i)
+		}
+	}
+	if l.Allow("k", 3) {
+		t.Error("fourth request must be limited")
+	}
+	now = now.Add(time.Minute)
+	if !l.Allow("k", 3) {
+		t.Error("limit must reset after the window")
+	}
+}
+
+type denyAll struct{}
+
+func (denyAll) Authenticate(_ context.Context, _ *http.Request) (string, string, error) {
+	return "", "", ErrUnauthorized
+}
+
+func TestRouterErrorsAndAuth(t *testing.T) {
+	rt := NewRouter(denyAll{}, nil)
+	rt.Handle("GET /api/secret", func(w http.ResponseWriter, r *http.Request) error { return nil })
+	rt.Handle("POST /api/fail", func(w http.ResponseWriter, r *http.Request) error { return Fail(409, "conflict_code") }, Public())
+	h := Chain(rt.Mux(), ResolveIP(false), SecurityHeaders)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/secret", nil))
+	if rec.Code != 401 || !strings.Contains(rec.Body.String(), `"unauthorized"`) {
+		t.Errorf("unauthenticated request: %d %s", rec.Code, rec.Body)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Error("security headers missing")
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/fail", strings.NewReader("{}")))
+	if rec.Code != 409 || rec.Body.String() != `{"error":"conflict_code"}` {
+		t.Errorf("error response: %d %s", rec.Code, rec.Body)
+	}
+}

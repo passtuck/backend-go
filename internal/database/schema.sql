@@ -1,0 +1,255 @@
+CREATE TABLE IF NOT EXISTS users (
+  id                     uuid PRIMARY KEY,
+  email                  text NOT NULL UNIQUE,
+  kdf_salt               text NOT NULL,
+  kdf_params             jsonb NOT NULL,
+  auth_hash              text NOT NULL,
+  protected_key          text NOT NULL,
+  public_key             text NOT NULL,
+  protected_private_key  text NOT NULL,
+  totp_secret            text,
+  totp_pending           text,
+  totp_last_step         bigint,
+  created_at             timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locale text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar bytea;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_type text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_updated_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS orgs (
+  id           uuid PRIMARY KEY,
+  name         text NOT NULL,
+  require_2fa  boolean NOT NULL DEFAULT false,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE orgs ALTER COLUMN require_2fa SET DEFAULT false;
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS avatar bytea;
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS avatar_type text;
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS avatar_updated_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS org_members (
+  org_id      uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role        text NOT NULL CHECK (role IN ('owner', 'manager', 'member')),
+  status      text NOT NULL CHECK (status IN ('pending', 'active', 'removed')),
+  org_key     text,
+  joined_at   timestamptz NOT NULL DEFAULT now(),
+  removed_at  timestamptz,
+  PRIMARY KEY (org_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS invites (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id       uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  role         text NOT NULL CHECK (role IN ('manager', 'member')),
+  email        text,
+  token_hash   text NOT NULL,
+  created_by   uuid REFERENCES users(id) ON DELETE SET NULL,
+  expires_at   timestamptz NOT NULL,
+  accepted_by  uuid REFERENCES users(id) ON DELETE SET NULL,
+  accepted_at  timestamptz,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id          uuid PRIMARY KEY,
+  org_id      uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  data        text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id          uuid PRIMARY KEY,
+  org_id      uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  client_id   uuid REFERENCES clients(id) ON DELETE SET NULL,
+  data        text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE projects ALTER COLUMN client_id DROP NOT NULL;
+ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_client_id_fkey;
+ALTER TABLE projects ADD CONSTRAINT projects_client_id_fkey FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS project_keys (
+  project_id   uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  wrapped_key  text NOT NULL,
+  expires_at   timestamptz,
+  granted_by   uuid REFERENCES users(id) ON DELETE SET NULL,
+  granted_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS items (
+  id            uuid PRIMARY KEY,
+  project_id    uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  meta          text NOT NULL,
+  secret        text NOT NULL,
+  rotate_after  timestamptz,
+  created_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  updated_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS items_project ON items(project_id);
+
+CREATE TABLE IF NOT EXISTS access_log (
+  id          bigserial PRIMARY KEY,
+  org_id      uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  user_id     uuid REFERENCES users(id) ON DELETE SET NULL,
+  project_id  uuid,
+  item_id     uuid,
+  action      text NOT NULL,
+  details     jsonb NOT NULL DEFAULT '{}',
+  ip          text,
+  at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS access_log_org_at ON access_log(org_id, at DESC);
+CREATE INDEX IF NOT EXISTS access_log_user_action ON access_log(org_id, user_id, action);
+
+CREATE TABLE IF NOT EXISTS requests (
+  id                     uuid PRIMARY KEY,
+  org_id                 uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  project_id             uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  token_hash             text NOT NULL,
+  message                text NOT NULL DEFAULT '',
+  templates              jsonb NOT NULL,
+  public_key             text NOT NULL,
+  protected_private_key  text NOT NULL,
+  created_by             uuid REFERENCES users(id) ON DELETE SET NULL,
+  expires_at             timestamptz NOT NULL,
+  status                 text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'submitted', 'imported', 'cancelled')),
+  submission             text,
+  submitted_at           timestamptz,
+  created_at             timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS server_secrets (
+  name   text PRIMARY KEY,
+  value  text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS org_roles (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id      uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  name        text NOT NULL DEFAULT '',
+  preset      text,
+  perms       text[] NOT NULL DEFAULT '{}',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS org_roles_org ON org_roles(org_id);
+ALTER TABLE org_members ADD COLUMN IF NOT EXISTS role_id uuid REFERENCES org_roles(id) ON DELETE SET NULL;
+ALTER TABLE invites ADD COLUMN IF NOT EXISTS role_id uuid REFERENCES org_roles(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS grants (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id        uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  target_kind   text NOT NULL CHECK (target_kind IN ('org', 'client', 'project')),
+  target_id     uuid NOT NULL,
+  subject_kind  text NOT NULL CHECK (subject_kind IN ('user', 'role')),
+  subject_id    uuid NOT NULL,
+  perms         text[] NOT NULL,
+  expires_at    timestamptz,
+  granted_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+  granted_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (target_kind, target_id, subject_kind, subject_id)
+);
+CREATE INDEX IF NOT EXISTS grants_org ON grants(org_id);
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS restricted boolean NOT NULL DEFAULT false;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS restricted boolean NOT NULL DEFAULT false;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_policy text NOT NULL DEFAULT 'always';
+
+CREATE TABLE IF NOT EXISTS user_ips (
+  user_id  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ip       text NOT NULL,
+  seen_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, ip)
+);
+
+CREATE TABLE IF NOT EXISTS unlock_devices (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  method        text NOT NULL CHECK (method IN ('none', 'pin', 'totp')),
+  secret        text NOT NULL,
+  pin_hash      text,
+  failures      integer NOT NULL DEFAULT 0,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  last_used_at  timestamptz
+);
+CREATE INDEX IF NOT EXISTS unlock_devices_user ON unlock_devices(user_id);
+
+ALTER TABLE items ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS deleted_by uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS deleted_by uuid REFERENCES users(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id             uuid PRIMARY KEY,
+  user_id        uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind           text NOT NULL,
+  ip             text,
+  user_agent     text,
+  unlock_device  uuid,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  last_seen_at   timestamptz NOT NULL DEFAULT now(),
+  expires_at     timestamptz NOT NULL,
+  revoked_at     timestamptz
+);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS session_id uuid;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_auth text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_created_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS totp_backup_codes (
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash  text NOT NULL,
+  used_at    timestamptz,
+  PRIMARY KEY (user_id, code_hash)
+);
+
+CREATE TABLE IF NOT EXISTS favorites (
+  user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id     uuid NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, item_id)
+);
+
+ALTER TABLE items ADD COLUMN IF NOT EXISTS rotate_checked_at timestamptz;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS rotate_checked_by uuid REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS require_approval boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS pending_changes (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id           uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  project_id       uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  item_id          uuid,
+  kind             text NOT NULL,
+  payload          jsonb NOT NULL DEFAULT '{}',
+  base_updated_at  timestamptz,
+  created_by       uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  status           text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+  decided_by       uuid REFERENCES users(id) ON DELETE SET NULL,
+  decided_at       timestamptz,
+  comment          text
+);
+CREATE INDEX IF NOT EXISTS pending_changes_org ON pending_changes(org_id, status);
+CREATE INDEX IF NOT EXISTS pending_changes_item ON pending_changes(item_id) WHERE status = 'pending';
+
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS website text NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS contact_email text NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS icon_cache (
+  domain        text PRIMARY KEY,
+  content_type  text,
+  data          bytea,
+  fetched_at    timestamptz NOT NULL DEFAULT now()
+);

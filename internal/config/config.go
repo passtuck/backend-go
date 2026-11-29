@@ -1,0 +1,81 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	AppName        string
+	Addr           string
+	DatabaseURL    string
+	WebDist        string
+	AllowedOrigins []string
+	TrustProxy     bool
+	IconFallback   bool
+	TokenTTL       time.Duration
+	LogLevel       string
+}
+
+func Load() (Config, error) {
+	ttl, err := parseDuration(env("TOKEN_TTL", "8h"))
+	if err != nil {
+		return Config{}, fmt.Errorf("TOKEN_TTL: %w", err)
+	}
+	port, err := strconv.Atoi(env("PORT", "8080"))
+	if err != nil || port <= 0 || port > 65535 {
+		return Config{}, fmt.Errorf("PORT: invalid value %q", os.Getenv("PORT"))
+	}
+	var origins []string
+	for _, o := range strings.Split(env("ALLOWED_ORIGINS", "app://passtuck"), ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			origins = append(origins, o)
+		}
+	}
+	return Config{
+		AppName:        env("APP_NAME", "Passtuck"),
+		Addr:           fmt.Sprintf("%s:%d", env("HOST", "0.0.0.0"), port),
+		DatabaseURL:    env("DATABASE_URL", "postgres://passtuck:passtuck@localhost:5432/passtuck"),
+		WebDist:        env("WEB_DIST", defaultWebDist()),
+		AllowedOrigins: origins,
+		TrustProxy:     os.Getenv("TRUST_PROXY") == "true",
+		IconFallback:   os.Getenv("ICON_FALLBACK") != "off",
+		TokenTTL:       ttl,
+		LogLevel:       env("LOG_LEVEL", "info"),
+	}, nil
+}
+
+func env(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return fallback
+}
+
+func defaultWebDist() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "../frontend/dist"
+	}
+	return filepath.Join(filepath.Dir(exe), "..", "frontend", "dist")
+}
+
+func parseDuration(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if strings.HasSuffix(s, "d") {
+		days, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
+		if err != nil || days <= 0 {
+			return 0, fmt.Errorf("invalid duration %q", s)
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid duration %q", s)
+	}
+	return d, nil
+}

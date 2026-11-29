@@ -1,0 +1,87 @@
+Passtuck Source Available License (View Only)
+Version 1.0
+
+Copyright (c) 2026 Passtuck. All rights reserved.
+
+1. Purpose
+
+The source code of this repository (the "Software") is published so that
+anyone can inspect how Passtuck handles data and verify its security claims.
+Publication does not make the Software open source and does not grant any
+right to use it.
+
+2. Permitted use
+
+You may, free of charge:
+
+  a) view and read the Software, including through the hosting platform on
+     which it is published;
+
+  b) build and run the Software on your own computer, solely to review,
+     test and verify its security and its handling of data, and not for
+     storing real secrets or for any other practical purpose;
+
+  c) report findings to the Licensor, and publish your own analysis of the
+     Software after any reported vulnerability has been fixed or 90 days
+     after you reported it, whichever comes first, quoting only the excerpts
+     needed to support that analysis.
+
+3. Restrictions
+
+Except as expressly permitted in section 2, you may not, in whole or in part:
+
+  a) use the Software in production, for internal business purposes, for
+     personal storage of passwords or secrets, or to provide any service to
+     anyone;
+
+  b) copy, modify, translate, adapt or create derivative works of the
+     Software, other than temporary copies needed for the activities in
+     section 2;
+
+  c) distribute, publish, sublicense, sell, rent, lease or otherwise make the
+     Software or any derivative work available to third parties;
+
+  d) host the Software or offer it as a hosted, managed or embedded service;
+
+  e) use the Software, its design or its interfaces to build, train or
+     improve a competing product or service;
+
+  f) remove or alter this license, copyright notices or other proprietary
+     notices.
+
+Forking or copying the Software within a hosting platform, where the
+platform's terms of service require it, does not grant you any right beyond
+those listed in section 2.
+
+4. Trademarks
+
+This license grants no right to use the name "Passtuck", its logos or any
+other trademark of the Licensor.
+
+5. Contributions
+
+Any suggestion, report or contribution you send to the Licensor may be used
+by the Licensor without restriction or compensation, and does not give you
+any right in the Software.
+
+6. Commercial licensing
+
+Any use not permitted by this license requires a separate written agreement
+with the Licensor. Contact the Licensor through the repository's issue
+tracker.
+
+7. Termination
+
+Any breach of this license automatically terminates the rights granted in
+section 2. On termination you must stop all use of the Software and delete
+every copy in your possession.
+
+8. Disclaimer of warranty and limitation of liability
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OF OR OTHER DEALINGS IN THE
+SOFTWARE.
