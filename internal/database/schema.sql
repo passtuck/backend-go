@@ -253,3 +253,13 @@ CREATE TABLE IF NOT EXISTS icon_cache (
   data          bytea,
   fetched_at    timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE unlock_devices DROP CONSTRAINT IF EXISTS unlock_devices_method_check;
+ALTER TABLE unlock_devices ADD CONSTRAINT unlock_devices_method_check CHECK (method IN ('none', 'pin', 'totp', 'passkey'));
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS credential_id text;
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS credential_key bytea;
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS credential_alg integer;
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS credential_origin text;
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS sign_count bigint NOT NULL DEFAULT 0;
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS challenge text;
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS challenge_at timestamptz;
