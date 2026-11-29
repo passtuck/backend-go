@@ -263,3 +263,5 @@ ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS credential_origin text;
 ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS sign_count bigint NOT NULL DEFAULT 0;
 ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS challenge text;
 ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS challenge_at timestamptz;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS theme text CHECK (theme IN ('system', 'light', 'dark'));

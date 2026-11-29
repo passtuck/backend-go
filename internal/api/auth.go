@@ -33,6 +33,7 @@ func (s *Server) authRoutes(r *httpx.Router) {
 	r.Handle("GET /api/me", s.me)
 	r.Handle("PUT /api/me/totp-policy", s.setTotpPolicy)
 	r.Handle("PUT /api/me/locale", s.setLocale)
+	r.Handle("PUT /api/me/theme", s.setTheme)
 	r.Handle("POST /api/auth/password", s.changePassword, httpx.Limit(10))
 	r.Handle("POST /api/2fa/setup", s.setup2fa, httpx.Limit(10))
 	r.Handle("POST /api/2fa/enable", s.enable2fa, httpx.Limit(10))
@@ -270,14 +271,14 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	var (
 		email, policy        string
 		tfa                  bool
-		locale               *string
+		locale, theme        *string
 		avatarAt, recoveryAt *time.Time
 		backupLeft           int
 	)
 	err := s.DB.QueryRow(r.Context(), `
-		SELECT email, totp_secret IS NOT NULL, locale, avatar_updated_at, totp_policy, recovery_created_at,
+		SELECT email, totp_secret IS NOT NULL, locale, theme, avatar_updated_at, totp_policy, recovery_created_at,
 		       (SELECT count(*)::int FROM totp_backup_codes c WHERE c.user_id = users.id AND c.used_at IS NULL)
-		FROM users WHERE id = $1`, me(r)).Scan(&email, &tfa, &locale, &avatarAt, &policy, &recoveryAt, &backupLeft)
+		FROM users WHERE id = $1`, me(r)).Scan(&email, &tfa, &locale, &theme, &avatarAt, &policy, &recoveryAt, &backupLeft)
 	if err == pgx.ErrNoRows {
 		return httpx.ErrUnauthorized
 	}
@@ -289,6 +290,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 		"email":             email,
 		"twoFactorEnabled":  tfa,
 		"locale":            locale,
+		"theme":             theme,
 		"avatarVersion":     httpx.Millis(avatarAt),
 		"totpPolicy":        policy,
 		"recoveryCreatedAt": httpx.NullTime(recoveryAt),
@@ -323,6 +325,22 @@ func (s *Server) setLocale(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if _, err := s.DB.Exec(r.Context(), `UPDATE users SET locale = $1 WHERE id = $2`, b.Locale, me(r)); err != nil {
+		return err
+	}
+	return ok(w)
+}
+
+func (s *Server) setTheme(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Theme string `json:"theme"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if err := httpx.Require(httpx.OneOf(b.Theme, "system", "light", "dark")); err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(r.Context(), `UPDATE users SET theme = $1 WHERE id = $2`, b.Theme, me(r)); err != nil {
 		return err
 	}
 	return ok(w)

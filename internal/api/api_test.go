@@ -394,3 +394,16 @@ func TestLoginLockoutPerAccount(t *testing.T) {
 	other := e.register("judy")
 	e.expect(e.call("POST", "/api/auth/login", "", map[string]any{"email": other.email, "authHash": other.authHash}, "X-Forwarded-For", "198.51.100.8"), 200, "other accounts are not affected")
 }
+
+func TestAccountTheme(t *testing.T) {
+	e := newEnv(t)
+	u := e.register("kate")
+	if got := e.expect(e.call("GET", "/api/me", u.token, nil), 200, "me").body["theme"]; got != nil {
+		t.Fatalf("new accounts have no stored theme, got %v", got)
+	}
+	e.expect(e.call("PUT", "/api/me/theme", u.token, map[string]any{"theme": "neon"}), 400, "unknown theme")
+	e.expect(e.call("PUT", "/api/me/theme", u.token, map[string]any{"theme": "dark"}), 200, "set theme")
+	if got := e.expect(e.call("GET", "/api/me", u.token, nil), 200, "me").body["theme"]; got != "dark" {
+		t.Fatalf("theme = %v, want dark", got)
+	}
+}
