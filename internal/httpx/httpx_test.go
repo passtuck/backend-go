@@ -99,3 +99,24 @@ func TestRouterErrorsAndAuth(t *testing.T) {
 		t.Errorf("error response: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestCORSAllowsExtensions(t *testing.T) {
+	h := CORS([]string{"app://passtuck"})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	cases := map[string]bool{
+		"app://passtuck": true,
+		"moz-extension://4b1c2e1a-0000-4000-8000-1": true,
+		"chrome-extension://abcdefghijklmnop":       true,
+		"chrome-extension://":                       false,
+		"chrome-extension://x/evil":                 false,
+		"https://evil.example":                      false,
+	}
+	for origin, want := range cases {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodOptions, "/api/auth/prelogin", nil)
+		req.Header.Set("Origin", origin)
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin") == origin; got != want {
+			t.Errorf("%s: allowed=%v, want %v", origin, got, want)
+		}
+	}
+}

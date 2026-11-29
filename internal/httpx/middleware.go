@@ -73,7 +73,7 @@ func CORS(allowed []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := r.Header.Get("Origin")
-			if origin != "" && slices.Contains(allowed, origin) {
+			if origin != "" && (slices.Contains(allowed, origin) || extensionOrigin(origin)) {
 				h := w.Header()
 				h.Set("Access-Control-Allow-Origin", origin)
 				h.Set("Vary", "Origin")
@@ -88,6 +88,15 @@ func CORS(allowed []string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func extensionOrigin(origin string) bool {
+	for _, scheme := range []string{"chrome-extension://", "moz-extension://"} {
+		if id, ok := strings.CutPrefix(origin, scheme); ok && id != "" && !strings.ContainsAny(id, "/:") {
+			return true
+		}
+	}
+	return false
 }
 
 func Logging(log *slog.Logger) func(http.Handler) http.Handler {
