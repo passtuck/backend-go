@@ -26,11 +26,11 @@ func Valid(plan string) bool { return plan == Free || plan == Pro || plan == Age
 func For(plan string, extraSeats int) Limits {
 	switch plan {
 	case Pro:
-		return Limits{Members: 25 + max(0, extraSeats), LogDays: 365}
+		return Limits{Members: 25 + max(0, extraSeats), LogDays: 90, TeamsPerUser: 5}
 	case Agency:
 		return Limits{}
 	default:
-		return Limits{Members: 10, LogDays: 90, RequestsPerMonth: 10, TeamsPerUser: 3}
+		return Limits{Members: 10, LogDays: 15, RequestsPerMonth: 10, TeamsPerUser: 1}
 	}
 }
 
@@ -102,25 +102,20 @@ func CheckRequest(ctx context.Context, q database.Querier, orgID string) error {
 	return nil
 }
 
-func CheckTeams(ctx context.Context, q database.Querier, userID, orgID string) error {
-	if orgID != "" {
-		s, err := Of(ctx, q, orgID)
-		if err != nil {
-			return err
-		}
-		if s.Plan != Free {
-			return nil
-		}
-	}
-	var n int
+func CheckTeams(ctx context.Context, q database.Querier, userID string) error {
+	var owned int
+	var best string
 	err := q.QueryRow(ctx, `
-		SELECT count(*)::int FROM org_members m JOIN orgs o ON o.id = m.org_id
-		WHERE m.user_id = $1 AND m.status <> 'removed' AND m.org_id IS DISTINCT FROM $2::uuid
-		  AND (o.plan = 'free' OR (o.plan_until IS NOT NULL AND o.plan_until <= now()))`, userID, nullable(orgID)).Scan(&n)
+		SELECT count(*)::int, COALESCE(max(CASE
+			WHEN o.plan = 'free' OR (o.plan_until IS NOT NULL AND o.plan_until <= now()) THEN '0free'
+			WHEN o.plan = 'pro' THEN '1pro' ELSE '2agency' END), '0free')
+		FROM org_members m JOIN orgs o ON o.id = m.org_id
+		WHERE m.user_id = $1 AND m.role = 'owner' AND m.status <> 'removed'`, userID).Scan(&owned, &best)
 	if err != nil {
 		return err
 	}
-	if n >= For(Free, 0).TeamsPerUser {
+	limit := For(best[1:], 0).TeamsPerUser
+	if limit > 0 && owned >= limit {
 		return httpx.Fail(402, "plan_teams_limit")
 	}
 	return nil
@@ -132,11 +127,4 @@ func LogSince(s State, now time.Time) *time.Time {
 	}
 	t := now.AddDate(0, 0, -s.Limits.LogDays)
 	return &t
-}
-
-func nullable(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }

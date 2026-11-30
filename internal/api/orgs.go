@@ -175,7 +175,7 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if err := plans.CheckTeams(ctx, tx, me(r), ""); err != nil {
+		if err := plans.CheckTeams(ctx, tx, me(r)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO orgs (id, name) VALUES ($1, $2)`, b.ID, name); err != nil {
@@ -391,9 +391,6 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 		}
 		if status != "pending" {
 			if err := plans.CheckSeat(ctx, tx, orgID); err != nil {
-				return err
-			}
-			if err := plans.CheckTeams(ctx, tx, b.UserID, orgID); err != nil {
 				return err
 			}
 		}
@@ -1326,9 +1323,6 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) error {
 			return httpx.Fail(409, "already_member")
 		}
 		if err := plans.CheckSeat(ctx, tx, inv.orgID); err != nil {
-			return err
-		}
-		if err := plans.CheckTeams(ctx, tx, me(r), inv.orgID); err != nil {
 			return err
 		}
 		roleID := str(inv.roleID)

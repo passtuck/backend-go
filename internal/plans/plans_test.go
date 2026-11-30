@@ -28,10 +28,10 @@ func TestEffective(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
-	if l := For(Free, 5); l.Members != 10 || l.LogDays != 90 || l.RequestsPerMonth != 10 || l.TeamsPerUser != 3 {
+	if l := For(Free, 5); l.Members != 10 || l.LogDays != 15 || l.RequestsPerMonth != 10 || l.TeamsPerUser != 1 {
 		t.Fatalf("free limits: %+v", l)
 	}
-	if l := For(Pro, 4); l.Members != 29 || l.LogDays != 365 || l.RequestsPerMonth != 0 {
+	if l := For(Pro, 4); l.Members != 29 || l.LogDays != 90 || l.RequestsPerMonth != 0 || l.TeamsPerUser != 5 {
 		t.Fatalf("pro limits: %+v", l)
 	}
 	if l := For(Agency, 0); l != (Limits{}) {
@@ -41,7 +41,7 @@ func TestLimits(t *testing.T) {
 	if LogSince(State{Limits: For(Agency, 0)}, now) != nil {
 		t.Fatal("agency log must be unlimited")
 	}
-	if got := LogSince(State{Limits: For(Free, 0)}, now); got == nil || now.Sub(*got) < 89*24*time.Hour {
+	if got := LogSince(State{Limits: For(Free, 0)}, now); got == nil || now.Sub(*got) < 14*24*time.Hour || now.Sub(*got) > 16*24*time.Hour {
 		t.Fatalf("free log since: %v", got)
 	}
 }

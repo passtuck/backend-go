@@ -505,3 +505,26 @@ func TestAdminRequiresToken(t *testing.T) {
 	e.expect(e.call("GET", "/api/admin/stats", testAdminToken, nil), 200, "admin token")
 	e.expect(e.call("PUT", "/api/admin/orgs/"+u.orgID+"/plan", testAdminToken, map[string]any{"plan": "vip"}), 400, "invalid plan")
 }
+
+func (e *env) createTeam(u user) resp {
+	e.t.Helper()
+	return e.call("POST", "/api/orgs", u.token, map[string]any{"id": uuid(), "name": "extra team", "orgKey": sealed()})
+}
+
+func TestTeamLimitCountsOwnedTeams(t *testing.T) {
+	e := newEnv(t)
+	owner := e.register("founder")
+	e.expect(e.createTeam(owner), 402, "second own team on free")
+
+	other := e.register("client")
+	e.expect(e.addMember(other, e.memberRole(other), owner), 200, "free owner can still join another free team")
+
+	e.setPlan(owner.orgID, map[string]any{"plan": "pro", "until": time.Now().Add(time.Hour).Format(time.RFC3339)})
+	for i := 0; i < 4; i++ {
+		e.expect(e.createTeam(owner), 201, "own teams on pro")
+	}
+	e.expect(e.createTeam(owner), 402, "sixth own team on pro")
+
+	e.setPlan(owner.orgID, map[string]any{"plan": "agency"})
+	e.expect(e.createTeam(owner), 201, "agency owner has no team limit")
+}

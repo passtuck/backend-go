@@ -158,7 +158,7 @@ func claimEmailInvites(ctx context.Context, tx pgx.Tx, userID, email string) ([]
 	}
 	var orgs []string
 	for _, c := range claims {
-		if plans.CheckSeat(ctx, tx, c.org) != nil || plans.CheckTeams(ctx, tx, userID, c.org) != nil {
+		if plans.CheckSeat(ctx, tx, c.org) != nil {
 			continue
 		}
 		roleID := str(c.role)
