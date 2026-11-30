@@ -266,3 +266,18 @@ ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS challenge_at timestamptz;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS theme text CHECK (theme IN ('system', 'light', 'dark'));
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS client_key text;
+
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'pro', 'agency'));
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS plan_until timestamptz;
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS plan_extra_seats integer NOT NULL DEFAULT 0;
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS plan_note text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS plan_changes (
+  id           bigserial PRIMARY KEY,
+  org_id       uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  plan         text NOT NULL,
+  plan_until   timestamptz,
+  extra_seats  integer NOT NULL DEFAULT 0,
+  note         text NOT NULL DEFAULT '',
+  at           timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS plan_changes_org ON plan_changes(org_id, at DESC);

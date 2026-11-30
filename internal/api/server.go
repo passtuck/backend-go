@@ -82,6 +82,7 @@ func (s *Server) routes() {
 	s.unlockRoutes(r)
 	s.requestRoutes(r)
 	s.profileRoutes(r)
+	s.adminRoutes(r)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) error {

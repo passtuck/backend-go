@@ -14,6 +14,7 @@ import (
 	"github.com/passtuck/backend-go/internal/database"
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/permissions"
+	"github.com/passtuck/backend-go/internal/plans"
 	"github.com/passtuck/backend-go/internal/security"
 )
 
@@ -128,6 +129,25 @@ func (s *Server) listOrgs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	for _, o := range out {
+		id := o["id"].(string)
+		st, err := plans.Of(r.Context(), s.DB, id)
+		if err != nil {
+			return err
+		}
+		seats, err := plans.Seats(r.Context(), s.DB, id)
+		if err != nil {
+			return err
+		}
+		reqs, err := plans.RequestsThisMonth(r.Context(), s.DB, id)
+		if err != nil {
+			return err
+		}
+		o["plan"] = map[string]any{
+			"plan": st.Plan, "until": st.Until, "limits": st.Limits,
+			"usage": map[string]int{"members": seats, "requestsThisMonth": reqs},
+		}
+	}
 	return reply(w, 200, list(out))
 }
 
@@ -155,6 +175,9 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		if err := plans.CheckTeams(ctx, tx, me(r), ""); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO orgs (id, name) VALUES ($1, $2)`, b.ID, name); err != nil {
 			return err
 		}
@@ -365,6 +388,14 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 		}
 		if status == "active" {
 			return httpx.Fail(409, "already_member")
+		}
+		if status != "pending" {
+			if err := plans.CheckSeat(ctx, tx, orgID); err != nil {
+				return err
+			}
+			if err := plans.CheckTeams(ctx, tx, b.UserID, orgID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO org_members (org_id, user_id, role, role_id, status, org_key) VALUES ($1, $2, 'member', $3, 'active', $4)
@@ -1294,6 +1325,12 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) error {
 		if status != "" && status != "removed" {
 			return httpx.Fail(409, "already_member")
 		}
+		if err := plans.CheckSeat(ctx, tx, inv.orgID); err != nil {
+			return err
+		}
+		if err := plans.CheckTeams(ctx, tx, me(r), inv.orgID); err != nil {
+			return err
+		}
 		roleID := str(inv.roleID)
 		if roleID == "" {
 			preset := "member"
@@ -1387,6 +1424,11 @@ func (s *Server) auditLog(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "log.view"}); err != nil {
 		return err
 	}
+	plan, err := plans.Of(ctx, s.DB, orgID)
+	if err != nil {
+		return err
+	}
+	since := plans.LogSince(plan, time.Now())
 	rows, err := s.DB.Query(ctx, `
 		SELECT l.id, l.user_id, u.email, l.project_id, l.item_id, l.action, l.details, l.ip, l.at
 		FROM access_log l LEFT JOIN users u ON u.id = l.user_id
@@ -1398,7 +1440,8 @@ func (s *Server) auditLog(w http.ResponseWriter, r *http.Request) error {
 		  AND ($7::text[] IS NULL OR l.action LIKE ANY($7::text[]))
 		  AND ($8::timestamptz IS NULL OR l.at >= $8)
 		  AND ($9::timestamptz IS NULL OR l.at < $9)
-		ORDER BY l.id DESC LIMIT $6`, orgID, before, userID, itemID, projectID, limit, patterns, from, to)
+		  AND ($10::timestamptz IS NULL OR l.at >= $10)
+		ORDER BY l.id DESC LIMIT $6`, orgID, before, userID, itemID, projectID, limit, patterns, from, to, since)
 	if err != nil {
 		return err
 	}

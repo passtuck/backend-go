@@ -99,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	key, _ := base64.StdEncoding.DecodeString(signingKey)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := events.NewHub(testDB, log)
-	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}}
+	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}, AdminToken: testAdminToken}
 	server := New(Deps{
 		Config:         cfg,
 		DB:             testDB,
@@ -422,4 +422,86 @@ func TestSessionKeyFollowsTheSession(t *testing.T) {
 	e.expect(e.call("GET", "/api/sessions/current/key", u.token, nil), 404, "another session of the same user cannot read it")
 	e.expect(e.call("POST", "/api/auth/logout", ext, map[string]any{}), 200, "logout")
 	e.expect(e.call("GET", "/api/sessions/current/key", ext, nil), 401, "key is gone with the session")
+}
+
+const testAdminToken = "test-admin-token-0123456789abcdefghijklmnop"
+
+func (e *env) memberRole(u user) string {
+	e.t.Helper()
+	r := e.expect(e.call("GET", "/api/orgs/"+u.orgID+"/roles", u.token, nil), 200, "roles")
+	var roles []map[string]any
+	_ = json.Unmarshal(r.raw, &roles)
+	for _, role := range roles {
+		if role["preset"] == "member" {
+			return role["id"].(string)
+		}
+	}
+	e.t.Fatal("no member role")
+	return ""
+}
+
+func (e *env) registerFrom(name string, n int) user {
+	e.t.Helper()
+	ip := fmt.Sprintf("10.9.%d.%d", n/250, n%250+1)
+	u := user{id: uuid(), email: fmt.Sprintf("%s-%s@example.com", name, uuid()[:8]), authHash: b64(32), orgID: uuid()}
+	e.expect(e.call("POST", "/api/auth/register", "", map[string]any{
+		"userId": u.id, "email": u.email, "salt": b64(16), "kdf": kdf, "authHash": u.authHash,
+		"protectedKey": cipher(), "publicKey": b64(91), "protectedPrivateKey": cipher(), "locale": "en",
+		"org": map[string]any{"id": u.orgID, "name": name + " team", "orgKey": sealed()},
+	}, "X-Forwarded-For", ip), 201, "register "+name)
+	return u
+}
+
+func (e *env) addMember(owner user, roleID string, m user) resp {
+	e.t.Helper()
+	return e.call("POST", "/api/orgs/"+owner.orgID+"/members", owner.token, map[string]any{"userId": m.id, "roleId": roleID, "orgKey": sealed()})
+}
+
+func (e *env) setPlan(orgID string, body map[string]any) {
+	e.t.Helper()
+	e.expect(e.call("PUT", "/api/admin/orgs/"+orgID+"/plan", testAdminToken, body), 200, "set plan")
+}
+
+func TestPlanLimitsNeverRemoveMembers(t *testing.T) {
+	e := newEnv(t)
+	owner := e.register("owner")
+	role := e.memberRole(owner)
+	for i := 0; i < 9; i++ {
+		e.expect(e.addMember(owner, role, e.registerFrom("m", i)), 200, "add within free limit")
+	}
+	e.expect(e.addMember(owner, role, e.registerFrom("extra", 100)), 402, "11th member on free plan")
+
+	e.setPlan(owner.orgID, map[string]any{"plan": "pro", "until": time.Now().Add(time.Hour).Format(time.RFC3339)})
+	for i := 0; i < 5; i++ {
+		e.expect(e.addMember(owner, role, e.registerFrom("p", 200+i)), 200, "add on pro plan")
+	}
+
+	e.setPlan(owner.orgID, map[string]any{"plan": "pro", "until": time.Now().Add(-time.Minute).Format(time.RFC3339)})
+	members := e.expect(e.call("GET", "/api/orgs/"+owner.orgID+"/members", owner.token, nil), 200, "members after downgrade")
+	var list []map[string]any
+	_ = json.Unmarshal(members.raw, &list)
+	active := 0
+	for _, m := range list {
+		if m["status"] == "active" {
+			active++
+		}
+	}
+	if active != 15 {
+		t.Fatalf("members after plan expired: %d active, want all 15 kept", active)
+	}
+	e.expect(e.addMember(owner, role, e.registerFrom("late", 300)), 402, "adding after downgrade")
+
+	orgs := e.expect(e.call("GET", "/api/orgs", owner.token, nil), 200, "orgs")
+	if !strings.Contains(string(orgs.raw), `"plan":"free"`) {
+		t.Fatalf("expired plan must show as free: %s", orgs.raw)
+	}
+}
+
+func TestAdminRequiresToken(t *testing.T) {
+	e := newEnv(t)
+	u := e.register("someone")
+	e.expect(e.call("GET", "/api/admin/stats", "", nil), 401, "no token")
+	e.expect(e.call("GET", "/api/admin/stats", u.token, nil), 401, "user session is not admin")
+	e.expect(e.call("GET", "/api/admin/stats", testAdminToken, nil), 200, "admin token")
+	e.expect(e.call("PUT", "/api/admin/orgs/"+u.orgID+"/plan", testAdminToken, map[string]any{"plan": "vip"}), 400, "invalid plan")
 }

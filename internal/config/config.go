@@ -20,6 +20,7 @@ type Config struct {
 	TokenTTL       time.Duration
 	SessionIdle    time.Duration
 	LogLevel       string
+	AdminToken     string
 }
 
 func Load() (Config, error) {
@@ -52,7 +53,16 @@ func Load() (Config, error) {
 		TokenTTL:       ttl,
 		SessionIdle:    idle,
 		LogLevel:       env("LOG_LEVEL", "info"),
+		AdminToken:     adminToken(),
 	}, nil
+}
+
+func adminToken() string {
+	t := strings.TrimSpace(os.Getenv("ADMIN_TOKEN"))
+	if len(t) < 32 {
+		return ""
+	}
+	return t
 }
 
 func env(key, fallback string) string {

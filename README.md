@@ -181,7 +181,8 @@ All settings come from environment variables.
 | `HOST` | `0.0.0.0` | Interface to bind to. |
 | `APP_NAME` | `Passtuck` | Product name shown in authenticator apps. |
 | `WEB_DIST` | `../frontend/dist` next to the binary | Folder with the built web client. If it is missing, only the API is served. |
-| `ALLOWED_ORIGINS` | `app://passtuck` | Comma-separated origins allowed for CORS, used by the desktop app. |
+| `ALLOWED_ORIGINS` | `app://passtuck` | Comma-separated origins allowed for CORS, used by the desktop app. Add the admin panel origin here. |
+| `ADMIN_TOKEN` | — | Secret (32+ characters) for the `/api/admin` endpoints used by the admin panel. Without it the admin API is off. |
 | `TRUST_PROXY` | `false` | Take the client address from `X-Forwarded-For`. Enable only behind a trusted reverse proxy. |
 | `TOKEN_TTL` | `8h` | Lifetime of a session token, for example `30m`, `8h` or `7d`. |
 | `ICON_FALLBACK` | `on` | Set to `off` to stop using public icon services when a site has no icon. |

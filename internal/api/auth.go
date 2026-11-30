@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/permissions"
+	"github.com/passtuck/backend-go/internal/plans"
 	"github.com/passtuck/backend-go/internal/security"
 	"github.com/passtuck/backend-go/internal/sessions"
 	"github.com/skip2/go-qrcode"
@@ -157,6 +158,9 @@ func claimEmailInvites(ctx context.Context, tx pgx.Tx, userID, email string) ([]
 	}
 	var orgs []string
 	for _, c := range claims {
+		if plans.CheckSeat(ctx, tx, c.org) != nil || plans.CheckTeams(ctx, tx, userID, c.org) != nil {
+			continue
+		}
 		roleID := str(c.role)
 		if roleID == "" {
 			if roleID, err = permissions.PresetRole(ctx, tx, c.org, "member"); err != nil {

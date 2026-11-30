@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/passtuck/backend-go/internal/access"
 	"github.com/passtuck/backend-go/internal/httpx"
+	"github.com/passtuck/backend-go/internal/plans"
 	"github.com/passtuck/backend-go/internal/security"
 )
 
@@ -50,6 +51,9 @@ func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	p, err := s.Guard.Project(ctx, projectID, me(r), access.ProjectOpts{Perm: "create"})
 	if err != nil {
+		return err
+	}
+	if err := plans.CheckRequest(ctx, s.DB, p.OrgID); err != nil {
 		return err
 	}
 	token := security.NewToken()
