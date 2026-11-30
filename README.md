@@ -183,7 +183,7 @@ All settings come from environment variables.
 | `WEB_DIST` | `../frontend/dist` next to the binary | Folder with the built web client. If it is missing, only the API is served. |
 | `ALLOWED_ORIGINS` | `app://passtuck` | Comma-separated origins allowed for CORS, used by the desktop app. Add the admin panel origin here. |
 | `ADMIN_TOKEN` | — | Secret (32+ characters) for the `/api/admin` endpoints used by the admin panel. Without it the admin API is off. |
-| `GUMROAD_PING_SECRET` | — | Secret (32+ characters) in the Gumroad Ping URL `/api/billing/gumroad/<secret>`. Each sale or renewal grants Pro or Agency to the team owned by the buyer's email for the paid period plus 3 days. Without it the endpoint is off. |
+| `GUMROAD_PING_SECRET` | — | Secret (32+ characters) in the Gumroad Ping URL `/api/billing/gumroad/<secret>`. Each sale or renewal grants Pro or Agency to the team owned by the buyer's email for the paid period plus 3 days; a refund or dispute takes that period back. Without it the endpoint is off. |
 | `GUMROAD_PRODUCT` | `qgexra` | Gumroad product permalink whose sales are accepted. |
 | `TRUST_PROXY` | `false` | Take the client address from `X-Forwarded-For`. Enable only behind a trusted reverse proxy. |
 | `TOKEN_TTL` | `8h` | Lifetime of a session token, for example `30m`, `8h` or `7d`. |

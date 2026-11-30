@@ -60,7 +60,7 @@ func parseGumroadSale(f url.Values, product string) (sale, bool) {
 			}
 		}
 	}
-	if _, ok := recurrenceMonths[s.Recurrence]; !ok || s.ID == "" || s.Plan == "" {
+	if _, ok := recurrenceMonths[s.Recurrence]; s.ID == "" || (!s.Refunded && (!ok || s.Plan == "")) {
 		return sale{}, false
 	}
 	return s, true
@@ -100,13 +100,18 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var changed string
 	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		if sl.Refunded {
+			var err error
+			changed, err = refundSale(ctx, tx, sl)
+			return err
+		}
 		status := "unmatched"
 		var orgID *string
+		var prevPlan *string
+		var prevUntil, newUntil *time.Time
 		switch {
 		case sl.Test:
 			status = "test"
-		case sl.Refunded:
-			status = "refunded"
 		default:
 			var err error
 			if orgID, err = ownedOrg(ctx, tx, sl.TeamEmail, sl.Email); err != nil {
@@ -122,6 +127,7 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 			status = "kept"
 			if next, apply := extendPlan(stored, until, sl.Plan, sl.Recurrence, time.Now()); apply {
 				status = "applied"
+				prevPlan, prevUntil, newUntil = &stored, until, next
 				note := fmt.Sprintf("Gumroad %s · %s %.2f %s", sl.ID, strings.ToUpper(sl.Currency), float64(sl.Cents)/100, sl.Recurrence)
 				if _, err := tx.Exec(ctx, `UPDATE orgs SET plan = $2, plan_until = $3, plan_extra_seats = CASE WHEN plan = $2 THEN plan_extra_seats ELSE 0 END, plan_note = $4 WHERE id = $1`, *orgID, sl.Plan, next, note); err != nil {
 					return err
@@ -131,9 +137,9 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO payments (provider, sale_id, email, plan, recurrence, amount_cents, currency, org_id, status)
-			VALUES ('gumroad', $1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (provider, sale_id) DO NOTHING`,
-			sl.ID, firstNonEmpty(sl.TeamEmail, sl.Email), sl.Plan, sl.Recurrence, sl.Cents, sl.Currency, orgID, status)
+		tag, err := tx.Exec(ctx, `INSERT INTO payments (provider, sale_id, email, plan, recurrence, amount_cents, currency, org_id, status, prev_plan, prev_until, new_until)
+			VALUES ('gumroad', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (SELECT plan_until FROM orgs WHERE id = $7 AND $11)) ON CONFLICT (provider, sale_id) DO NOTHING`,
+			sl.ID, firstNonEmpty(sl.TeamEmail, sl.Email), sl.Plan, sl.Recurrence, sl.Cents, sl.Currency, orgID, status, prevPlan, prevUntil, newUntil != nil)
 		if err != nil {
 			return err
 		}
@@ -155,6 +161,48 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 }
 
 var errDuplicateSale = errors.New("duplicate sale")
+
+func refundSale(ctx context.Context, tx pgx.Tx, sl sale) (string, error) {
+	var id int64
+	var status, plan, rec string
+	var orgID, prevPlan *string
+	var prevUntil, newUntil *time.Time
+	err := tx.QueryRow(ctx, `SELECT id, status, plan, recurrence, org_id::text, prev_plan, prev_until, new_until FROM payments
+		WHERE provider = 'gumroad' AND sale_id = $1 FOR UPDATE`, sl.ID).Scan(&id, &status, &plan, &rec, &orgID, &prevPlan, &prevUntil, &newUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, err = tx.Exec(ctx, `INSERT INTO payments (provider, sale_id, email, plan, recurrence, amount_cents, currency, status)
+			VALUES ('gumroad', $1, $2, $3, $4, $5, $6, 'refunded')`, sl.ID, firstNonEmpty(sl.TeamEmail, sl.Email), sl.Plan, sl.Recurrence, sl.Cents, sl.Currency)
+		return "", err
+	}
+	if err != nil || status == "refunded" {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE payments SET status = 'refunded' WHERE id = $1`, id); err != nil {
+		return "", err
+	}
+	if status != "applied" || orgID == nil {
+		return "", nil
+	}
+	var cur string
+	var curUntil *time.Time
+	if err := tx.QueryRow(ctx, `SELECT plan, plan_until FROM orgs WHERE id = $1 FOR UPDATE`, *orgID).Scan(&cur, &curUntil); err != nil {
+		return "", err
+	}
+	if cur != plan || curUntil == nil {
+		return "", nil
+	}
+	restorePlan, restoreUntil := cur, curUntil.AddDate(0, -recurrenceMonths[rec], 0)
+	var until *time.Time = &restoreUntil
+	if newUntil != nil && curUntil.Equal(*newUntil) && prevPlan != nil {
+		restorePlan, until = *prevPlan, prevUntil
+	}
+	note := "Gumroad refund " + sl.ID
+	if _, err := tx.Exec(ctx, `UPDATE orgs SET plan = $2, plan_until = $3, plan_extra_seats = CASE WHEN plan = $2 THEN plan_extra_seats ELSE 0 END, plan_note = $4 WHERE id = $1`, *orgID, restorePlan, until, note); err != nil {
+		return "", err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO plan_changes (org_id, plan, plan_until, extra_seats, note) SELECT id, plan, plan_until, plan_extra_seats, $2 FROM orgs WHERE id = $1`, *orgID, note)
+	return *orgID, err
+}
 
 func firstNonEmpty(a, b string) string {
 	if a != "" {

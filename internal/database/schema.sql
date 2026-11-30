@@ -297,3 +297,6 @@ CREATE TABLE IF NOT EXISTS payments (
   UNIQUE (provider, sale_id)
 );
 CREATE INDEX IF NOT EXISTS payments_at ON payments(at DESC);
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS prev_plan text;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS prev_until timestamptz;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS new_until timestamptz;

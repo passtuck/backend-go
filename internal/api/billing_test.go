@@ -104,10 +104,30 @@ func TestGumroadPingGrantsPlan(t *testing.T) {
 		t.Fatalf("renewal did not extend: %s -> %s", first, renewed)
 	}
 
+	refund := func(saleID string) url.Values {
+		return url.Values{"sale_id": {saleID}, "email": {owner.email}, "product_permalink": {"qgexra"}, "refunded": {"true"}}
+	}
+	e.ping(testGumroadSecret, refund(id+"b"))
+	if p := e.orgPlan(owner); p != first {
+		t.Fatalf("refunding the renewal must restore the first period: %s, want %s", p, first)
+	}
+	e.ping(testGumroadSecret, refund(id+"a"))
+	if p := e.orgPlan(owner); !strings.HasPrefix(p, "free|") {
+		t.Fatalf("refunding the only paid period must return to free: %s", p)
+	}
+	e.ping(testGumroadSecret, refund(id+"a"))
+	if p := e.orgPlan(owner); !strings.HasPrefix(p, "free|") {
+		t.Fatalf("repeated refund changed the plan: %s", p)
+	}
+	members := e.expect(e.call("GET", "/api/orgs/"+owner.orgID+"/members", owner.token, nil), 200, "members after refund")
+	if !strings.Contains(string(members.raw), owner.email) {
+		t.Fatalf("owner lost membership after refund: %s", members.raw)
+	}
+
 	stranger := url.Values{"sale_id": {id + "c"}, "email": {"nobody-" + id + "@example.com"}, "product_permalink": {"qgexra"}, "recurrence": {"monthly"}, "variants[Tier]": {"Agency"}}
 	e.expect(resp{status: e.ping(testGumroadSecret, stranger)}, 200, "unmatched ping")
 	pays := e.expect(e.call("GET", "/api/admin/payments", testAdminToken, nil), 200, "payments")
-	for _, want := range []string{`"saleId":"` + id + `a","status":"applied"`, `"saleId":"` + id + `c","status":"unmatched"`} {
+	for _, want := range []string{`"saleId":"` + id + `a","status":"refunded"`, `"saleId":"` + id + `c","status":"unmatched"`} {
 		if !strings.Contains(strings.ToLower(string(pays.raw)), strings.ToLower(want)) {
 			t.Fatalf("payments missing %s: %s", want, pays.raw)
 		}
