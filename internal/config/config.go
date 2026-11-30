@@ -21,6 +21,8 @@ type Config struct {
 	SessionIdle    time.Duration
 	LogLevel       string
 	AdminToken     string
+	GumroadSecret  string
+	GumroadProduct string
 }
 
 func Load() (Config, error) {
@@ -54,11 +56,15 @@ func Load() (Config, error) {
 		SessionIdle:    idle,
 		LogLevel:       env("LOG_LEVEL", "info"),
 		AdminToken:     adminToken(),
+		GumroadSecret:  secret("GUMROAD_PING_SECRET"),
+		GumroadProduct: env("GUMROAD_PRODUCT", "qgexra"),
 	}, nil
 }
 
-func adminToken() string {
-	t := strings.TrimSpace(os.Getenv("ADMIN_TOKEN"))
+func adminToken() string { return secret("ADMIN_TOKEN") }
+
+func secret(name string) string {
+	t := strings.TrimSpace(os.Getenv(name))
 	if len(t) < 32 {
 		return ""
 	}

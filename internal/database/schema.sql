@@ -281,3 +281,19 @@ CREATE TABLE IF NOT EXISTS plan_changes (
   at           timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS plan_changes_org ON plan_changes(org_id, at DESC);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id           bigserial PRIMARY KEY,
+  provider     text NOT NULL,
+  sale_id      text NOT NULL,
+  email        text NOT NULL DEFAULT '',
+  plan         text NOT NULL DEFAULT '',
+  recurrence   text NOT NULL DEFAULT '',
+  amount_cents integer NOT NULL DEFAULT 0,
+  currency     text NOT NULL DEFAULT 'usd',
+  org_id       uuid REFERENCES orgs(id) ON DELETE SET NULL,
+  status       text NOT NULL,
+  at           timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (provider, sale_id)
+);
+CREATE INDEX IF NOT EXISTS payments_at ON payments(at DESC);

@@ -99,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	key, _ := base64.StdEncoding.DecodeString(signingKey)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := events.NewHub(testDB, log)
-	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}, AdminToken: testAdminToken}
+	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}, AdminToken: testAdminToken, GumroadSecret: testGumroadSecret, GumroadProduct: "qgexra"}
 	server := New(Deps{
 		Config:         cfg,
 		DB:             testDB,
