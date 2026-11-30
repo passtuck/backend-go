@@ -92,7 +92,7 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) error {
 	return reply(w, 200, map[string]any{
 		"users": users, "activeUsers30d": activeUsers, "orgs": orgs, "members": members, "projects": projects,
 		"items": items, "requests": requests, "byPlan": byPlan, "signups": signups, "newOrgs": newOrgs,
-		"prices": map[string]int{plans.Pro: 490, plans.Agency: 1290},
+		"prices": map[string]int{plans.Pro: 290, plans.Agency: 990},
 	})
 }
 
