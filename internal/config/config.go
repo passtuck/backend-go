@@ -23,6 +23,7 @@ type Config struct {
 	AdminToken     string
 	GumroadSecret  string
 	GumroadProduct string
+	GumroadTest    bool
 }
 
 func Load() (Config, error) {
@@ -58,6 +59,7 @@ func Load() (Config, error) {
 		AdminToken:     adminToken(),
 		GumroadSecret:  secret("GUMROAD_PING_SECRET"),
 		GumroadProduct: env("GUMROAD_PRODUCT", "qgexra"),
+		GumroadTest:    os.Getenv("GUMROAD_ACCEPT_TEST") == "true",
 	}, nil
 }
 

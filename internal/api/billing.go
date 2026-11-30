@@ -110,7 +110,7 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 		var prevPlan *string
 		var prevUntil, newUntil *time.Time
 		switch {
-		case sl.Test:
+		case sl.Test && !s.Config.GumroadTest:
 			status = "test"
 		default:
 			var err error
