@@ -98,6 +98,9 @@ func run() error {
 		if err := sessionService.Cleanup(ctx); err != nil {
 			log.Error("clean up sessions", "error", err)
 		}
+		if err := api.PurgeShares(ctx, db); err != nil {
+			log.Error("purge shares", "error", err)
+		}
 	}, time.Hour)
 	go runJobs(ctx, log, func(context.Context) { server.Sweep() }, time.Minute)
 

@@ -312,3 +312,11 @@ CREATE TABLE IF NOT EXISTS root_admins (
   added_by   text NOT NULL DEFAULT '',
   added_at   timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS shares (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  cipher     text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS shares_expires ON shares(expires_at);
