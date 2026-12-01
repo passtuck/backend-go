@@ -82,7 +82,7 @@ func extendPlan(stored string, until *time.Time, paid, recurrence string, now ti
 
 func (s *Server) billingRoutes(r *httpx.Router) {
 	r.Handle("POST /api/billing/gumroad/{secret}", s.gumroadPing, httpx.Public(), httpx.Limit(120), httpx.Body(64*1024))
-	r.Handle("GET /api/admin/payments", s.admin(s.adminPayments), httpx.Public(), httpx.Limit(60))
+	r.Handle("GET /api/admin/payments", s.admin(s.adminPayments), httpx.Limit(60))
 }
 
 func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {

@@ -20,7 +20,7 @@ type Config struct {
 	TokenTTL       time.Duration
 	SessionIdle    time.Duration
 	LogLevel       string
-	AdminToken     string
+	RootOwners     []string
 	GumroadSecret  string
 	GumroadProduct string
 	GumroadTest    bool
@@ -56,14 +56,22 @@ func Load() (Config, error) {
 		TokenTTL:       ttl,
 		SessionIdle:    idle,
 		LogLevel:       env("LOG_LEVEL", "info"),
-		AdminToken:     adminToken(),
+		RootOwners:     rootOwners(),
 		GumroadSecret:  secret("GUMROAD_PING_SECRET"),
 		GumroadProduct: env("GUMROAD_PRODUCT", "qgexra"),
 		GumroadTest:    os.Getenv("GUMROAD_ACCEPT_TEST") == "true",
 	}, nil
 }
 
-func adminToken() string { return secret("ADMIN_TOKEN") }
+func rootOwners() []string {
+	var out []string
+	for _, e := range strings.Split(os.Getenv("ROOT_OWNER"), ",") {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
 
 func secret(name string) string {
 	t := strings.TrimSpace(os.Getenv(name))

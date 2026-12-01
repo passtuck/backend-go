@@ -83,6 +83,7 @@ func (s *Server) routes() {
 	s.requestRoutes(r)
 	s.profileRoutes(r)
 	s.adminRoutes(r)
+	s.rootRoutes(r)
 	s.billingRoutes(r)
 }
 

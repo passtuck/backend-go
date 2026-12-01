@@ -68,7 +68,7 @@ func (e *env) ping(secret string, f url.Values) int {
 
 func (e *env) orgPlan(u user) string {
 	e.t.Helper()
-	r := e.expect(e.call("GET", "/api/admin/orgs/"+u.orgID, testAdminToken, nil), 200, "admin org")
+	r := e.expect(e.call("GET", "/api/admin/orgs/"+u.orgID, e.root(), nil), 200, "admin org")
 	until, _ := r.body["until"].(string)
 	return r.body["plan"].(string) + "|" + until
 }
@@ -126,7 +126,7 @@ func TestGumroadPingGrantsPlan(t *testing.T) {
 
 	stranger := url.Values{"sale_id": {id + "c"}, "email": {"nobody-" + id + "@example.com"}, "product_permalink": {"qgexra"}, "recurrence": {"monthly"}, "variants[Tier]": {"Agency"}}
 	e.expect(resp{status: e.ping(testGumroadSecret, stranger)}, 200, "unmatched ping")
-	pays := e.expect(e.call("GET", "/api/admin/payments", testAdminToken, nil), 200, "payments")
+	pays := e.expect(e.call("GET", "/api/admin/payments", e.root(), nil), 200, "payments")
 	for _, want := range []string{`"saleId":"` + id + `a","status":"refunded"`, `"saleId":"` + id + `c","status":"unmatched"`} {
 		if !strings.Contains(strings.ToLower(string(pays.raw)), strings.ToLower(want)) {
 			t.Fatalf("payments missing %s: %s", want, pays.raw)

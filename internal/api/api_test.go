@@ -29,6 +29,7 @@ import (
 	"github.com/passtuck/backend-go/internal/events"
 	"github.com/passtuck/backend-go/internal/icons"
 	"github.com/passtuck/backend-go/internal/permissions"
+	"github.com/passtuck/backend-go/internal/plans"
 	"github.com/passtuck/backend-go/internal/security"
 	"github.com/passtuck/backend-go/internal/sessions"
 )
@@ -82,8 +83,10 @@ func resetDatabase(ctx context.Context, admin string) error {
 }
 
 type env struct {
-	t   *testing.T
-	url string
+	t         *testing.T
+	url       string
+	rootEmail string
+	rootToken string
 }
 
 func newEnv(t *testing.T) *env {
@@ -99,7 +102,8 @@ func newEnv(t *testing.T) *env {
 	key, _ := base64.StdEncoding.DecodeString(signingKey)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := events.NewHub(testDB, log)
-	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}, AdminToken: testAdminToken, GumroadSecret: testGumroadSecret, GumroadProduct: "qgexra"}
+	rootEmail := "root-" + uuid()[:8] + "@example.com"
+	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}, RootOwners: []string{rootEmail}, GumroadSecret: testGumroadSecret, GumroadProduct: "qgexra"}
 	server := New(Deps{
 		Config:         cfg,
 		DB:             testDB,
@@ -113,7 +117,7 @@ func newEnv(t *testing.T) *env {
 	})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
-	return &env{t: t, url: ts.URL}
+	return &env{t: t, url: ts.URL, rootEmail: rootEmail}
 }
 
 type resp struct {
@@ -177,7 +181,20 @@ type user struct {
 
 func (e *env) register(name string) user {
 	e.t.Helper()
-	u := user{id: uuid(), email: fmt.Sprintf("%s-%s@example.com", name, uuid()[:8]), authHash: b64(32), orgID: uuid()}
+	return e.registerEmail(name, fmt.Sprintf("%s-%s@example.com", name, uuid()[:8]))
+}
+
+func (e *env) root() string {
+	e.t.Helper()
+	if e.rootToken == "" {
+		e.rootToken = e.registerEmail("root", e.rootEmail).token
+	}
+	return e.rootToken
+}
+
+func (e *env) registerEmail(name, email string) user {
+	e.t.Helper()
+	u := user{id: uuid(), email: email, authHash: b64(32), orgID: uuid()}
 	e.expect(e.call("POST", "/api/auth/register", "", map[string]any{
 		"userId": u.id, "email": u.email, "salt": b64(16), "kdf": kdf, "authHash": u.authHash,
 		"protectedKey": cipher(), "publicKey": b64(91), "protectedPrivateKey": cipher(), "locale": "en",
@@ -424,8 +441,6 @@ func TestSessionKeyFollowsTheSession(t *testing.T) {
 	e.expect(e.call("GET", "/api/sessions/current/key", ext, nil), 401, "key is gone with the session")
 }
 
-const testAdminToken = "test-admin-token-0123456789abcdefghijklmnop"
-
 func (e *env) memberRole(u user) string {
 	e.t.Helper()
 	r := e.expect(e.call("GET", "/api/orgs/"+u.orgID+"/roles", u.token, nil), 200, "roles")
@@ -459,7 +474,7 @@ func (e *env) addMember(owner user, roleID string, m user) resp {
 
 func (e *env) setPlan(orgID string, body map[string]any) {
 	e.t.Helper()
-	e.expect(e.call("PUT", "/api/admin/orgs/"+orgID+"/plan", testAdminToken, body), 200, "set plan")
+	e.expect(e.call("PUT", "/api/admin/orgs/"+orgID+"/plan", e.root(), body), 200, "set plan")
 }
 
 func TestPlanLimitsNeverRemoveMembers(t *testing.T) {
@@ -497,13 +512,39 @@ func TestPlanLimitsNeverRemoveMembers(t *testing.T) {
 	}
 }
 
-func TestAdminRequiresToken(t *testing.T) {
+func TestRootAccess(t *testing.T) {
 	e := newEnv(t)
 	u := e.register("someone")
-	e.expect(e.call("GET", "/api/admin/stats", "", nil), 401, "no token")
-	e.expect(e.call("GET", "/api/admin/stats", u.token, nil), 401, "user session is not admin")
-	e.expect(e.call("GET", "/api/admin/stats", testAdminToken, nil), 200, "admin token")
-	e.expect(e.call("PUT", "/api/admin/orgs/"+u.orgID+"/plan", testAdminToken, map[string]any{"plan": "vip"}), 400, "invalid plan")
+	e.expect(e.call("GET", "/api/admin/stats", "", nil), 401, "no session")
+	e.expect(e.call("GET", "/api/admin/stats", u.token, nil), 403, "regular user")
+	e.expect(e.call("GET", "/api/admin/stats", e.root(), nil), 200, "root owner")
+	e.expect(e.call("PUT", "/api/admin/orgs/"+u.orgID+"/plan", e.root(), map[string]any{"plan": "vip"}), 400, "invalid plan")
+	e.expect(e.call("POST", "/api/admin/access", u.token, map[string]any{"email": u.email}), 403, "non-admin cannot grant")
+	e.expect(e.call("POST", "/api/admin/access", e.root(), map[string]any{"email": "nobody-" + uuid()[:8] + "@example.com"}), 404, "unregistered email")
+	e.expect(e.call("POST", "/api/admin/access", e.root(), map[string]any{"email": strings.ToUpper(u.email)}), 200, "grant")
+	e.expect(e.call("GET", "/api/admin/stats", u.token, nil), 200, "granted user")
+	if r := e.expect(e.call("GET", "/api/admin/access", u.token, nil), 200, "access"); r.body["owner"] != false || r.body["admins"] != nil {
+		t.Fatalf("granted access: %v", r.body)
+	}
+	e.expect(e.call("POST", "/api/admin/access", u.token, map[string]any{"email": "x@example.com"}), 403, "admin is not owner")
+	e.expect(e.call("DELETE", "/api/admin/access?email="+url.QueryEscape(u.email), e.root(), nil), 200, "revoke")
+	e.expect(e.call("GET", "/api/admin/stats", u.token, nil), 403, "revoked user")
+}
+
+func TestPlanCatalog(t *testing.T) {
+	e := newEnv(t)
+	defer e.expect(e.call("PUT", "/api/admin/plans", e.root(), plans.Default), 200, "restore catalog")
+	c := plans.Default
+	c.Pro.Month = 350
+	c.Pro.Discount = plans.Discount{Percent: 20, Label: "Sale", OfferCode: "SALE20"}
+	e.expect(e.call("PUT", "/api/admin/plans", e.root(), c), 200, "save catalog")
+	pub := e.expect(e.call("GET", "/api/plans", "", nil), 200, "public catalog")
+	pro := pub.body["pro"].(map[string]any)
+	if pro["month"] != float64(350) || pro["discount"].(map[string]any)["offerCode"] != "SALE20" {
+		t.Fatalf("public catalog: %v", pro)
+	}
+	c.Pro.Discount.Percent = 99
+	e.expect(e.call("PUT", "/api/admin/plans", e.root(), c), 400, "discount over 95%")
 }
 
 func (e *env) createTeam(u user) resp {

@@ -21,6 +21,7 @@ import (
 	"github.com/passtuck/backend-go/internal/events"
 	"github.com/passtuck/backend-go/internal/icons"
 	"github.com/passtuck/backend-go/internal/permissions"
+	"github.com/passtuck/backend-go/internal/plans"
 	"github.com/passtuck/backend-go/internal/security"
 	"github.com/passtuck/backend-go/internal/sessions"
 )
@@ -58,6 +59,9 @@ func run() error {
 	defer db.Close()
 	if err := db.Migrate(ctx, log, permissions.MigrateLegacy); err != nil {
 		return fmt.Errorf("migrate: %w", err)
+	}
+	if err := plans.Load(ctx, db); err != nil {
+		return fmt.Errorf("load plans: %w", err)
 	}
 
 	jwtSecret, err := db.Secret(ctx, "jwt")

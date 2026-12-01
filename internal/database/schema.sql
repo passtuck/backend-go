@@ -300,3 +300,15 @@ CREATE INDEX IF NOT EXISTS payments_at ON payments(at DESC);
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS prev_plan text;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS prev_until timestamptz;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS new_until timestamptz;
+
+CREATE TABLE IF NOT EXISTS plan_catalog (
+  id         boolean PRIMARY KEY DEFAULT true CHECK (id),
+  config     jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS root_admins (
+  email      text PRIMARY KEY,
+  added_by   text NOT NULL DEFAULT '',
+  added_at   timestamptz NOT NULL DEFAULT now()
+);

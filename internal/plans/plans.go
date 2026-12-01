@@ -24,14 +24,11 @@ type Limits struct {
 func Valid(plan string) bool { return plan == Free || plan == Pro || plan == Agency }
 
 func For(plan string, extraSeats int) Limits {
-	switch plan {
-	case Pro:
-		return Limits{Members: 25 + max(0, extraSeats), LogDays: 90, TeamsPerUser: 5}
-	case Agency:
-		return Limits{}
-	default:
-		return Limits{Members: 10, LogDays: 15, RequestsPerMonth: 10, TeamsPerUser: 1}
+	l := Current().Tier(plan).Limits
+	if l.Members > 0 && plan != Free {
+		l.Members += max(0, extraSeats)
 	}
+	return l
 }
 
 func Effective(plan string, until *time.Time, now time.Time) string {

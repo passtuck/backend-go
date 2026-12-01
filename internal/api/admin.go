@@ -1,8 +1,9 @@
 package api
 
 import (
-	"crypto/subtle"
+	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,25 +15,159 @@ import (
 )
 
 func (s *Server) adminRoutes(r *httpx.Router) {
-	r.Handle("GET /api/admin/stats", s.admin(s.adminStats), httpx.Public(), httpx.Limit(60))
-	r.Handle("GET /api/admin/orgs", s.admin(s.adminOrgs), httpx.Public(), httpx.Limit(60))
-	r.Handle("GET /api/admin/orgs/{orgId}", s.admin(s.adminOrg), httpx.Public(), httpx.Limit(60))
-	r.Handle("PUT /api/admin/orgs/{orgId}/plan", s.admin(s.adminSetPlan), httpx.Public(), httpx.Limit(30))
-	r.Handle("GET /api/admin/users", s.admin(s.adminUsers), httpx.Public(), httpx.Limit(60))
+	r.Handle("GET /api/admin/stats", s.admin(s.adminStats), httpx.Limit(60))
+	r.Handle("GET /api/admin/orgs", s.admin(s.adminOrgs), httpx.Limit(60))
+	r.Handle("GET /api/admin/orgs/{orgId}", s.admin(s.adminOrg), httpx.Limit(60))
+	r.Handle("PUT /api/admin/orgs/{orgId}/plan", s.admin(s.adminSetPlan), httpx.Limit(30))
+	r.Handle("GET /api/admin/users", s.admin(s.adminUsers), httpx.Limit(60))
+	r.Handle("GET /api/admin/plans", s.admin(s.adminPlans), httpx.Limit(60))
+	r.Handle("PUT /api/admin/plans", s.admin(s.adminSavePlans), httpx.Limit(30))
+	r.Handle("GET /api/plans", s.publicPlans, httpx.Public(), httpx.Limit(120))
+}
+
+func (s *Server) publicPlans(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	return reply(w, 200, plans.Current().Active(time.Now()))
+}
+
+func (s *Server) adminPlans(w http.ResponseWriter, r *http.Request) error {
+	return reply(w, 200, plans.Current())
+}
+
+func (s *Server) adminSavePlans(w http.ResponseWriter, r *http.Request) error {
+	var c plans.Catalog
+	if err := decode(r, &c); err != nil {
+		return err
+	}
+	if err := plans.Save(r.Context(), s.DB, c); errors.Is(err, plans.ErrInvalid) {
+		return httpx.ErrInvalidRequest
+	} else if err != nil {
+		return err
+	}
+	return reply(w, 200, plans.Current())
 }
 
 func (s *Server) admin(h func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		want := s.Config.AdminToken
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if want == "" {
-			return httpx.Fail(404, "not_found")
+		a, err := s.rootAccess(r)
+		if err != nil {
+			return err
 		}
-		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-			return httpx.Fail(401, "unauthorized")
+		if !a.admin {
+			return httpx.Fail(403, "forbidden")
 		}
 		return h(w, r)
 	}
+}
+
+type rootAccess struct {
+	email        string
+	admin, owner bool
+}
+
+func (s *Server) rootAccess(r *http.Request) (rootAccess, error) {
+	var a rootAccess
+	var kind string
+	err := s.DB.QueryRow(r.Context(), `
+		SELECT u.email, EXISTS (SELECT 1 FROM root_admins a WHERE a.email = u.email), COALESCE((SELECT kind FROM sessions WHERE id::text = $2), '')
+		FROM users u WHERE u.id = $1`, me(r), httpx.SessionID(r)).Scan(&a.email, &a.admin, &kind)
+	if err == pgx.ErrNoRows {
+		return a, httpx.ErrUnauthorized
+	}
+	if kind == "extension" {
+		return rootAccess{email: a.email}, err
+	}
+	a.owner = slices.Contains(s.Config.RootOwners, a.email)
+	a.admin = a.admin || a.owner
+	return a, err
+}
+
+func (s *Server) rootRoutes(r *httpx.Router) {
+	r.Handle("GET /api/admin/access", s.admin(s.rootAccessInfo), httpx.Limit(60))
+	r.Handle("POST /api/admin/access", s.admin(s.rootGrant), httpx.Limit(30))
+	r.Handle("DELETE /api/admin/access", s.admin(s.rootRevoke), httpx.Limit(30))
+}
+
+func (s *Server) rootAccessInfo(w http.ResponseWriter, r *http.Request) error {
+	a, err := s.rootAccess(r)
+	if err != nil {
+		return err
+	}
+	out := map[string]any{"email": a.email, "owner": a.owner}
+	if !a.owner {
+		return reply(w, 200, out)
+	}
+	rows, err := s.DB.Query(r.Context(), `
+		SELECT a.email, a.added_at, EXISTS (SELECT 1 FROM users u WHERE u.email = a.email) FROM root_admins a ORDER BY a.added_at`)
+	if err != nil {
+		return err
+	}
+	admins, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (map[string]any, error) {
+		var email string
+		var at time.Time
+		var registered bool
+		err := row.Scan(&email, &at, &registered)
+		return map[string]any{"email": email, "addedAt": httpx.TimeOf(at), "registered": registered}, err
+	})
+	if err != nil {
+		return err
+	}
+	out["owners"] = s.Config.RootOwners
+	out["admins"] = list(admins)
+	return reply(w, 200, out)
+}
+
+func (s *Server) rootOwnerEmail(r *http.Request, email string) (string, string, error) {
+	a, err := s.rootAccess(r)
+	if err != nil {
+		return "", "", err
+	}
+	if !a.owner {
+		return "", "", httpx.Fail(403, "forbidden")
+	}
+	e, valid := httpx.NormalizeEmail(email)
+	if !valid {
+		return "", "", httpx.ErrInvalidRequest
+	}
+	return a.email, e, nil
+}
+
+func (s *Server) rootGrant(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Email string `json:"email"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	by, email, err := s.rootOwnerEmail(r, b.Email)
+	if err != nil {
+		return err
+	}
+	tag, err := s.DB.Exec(r.Context(), `INSERT INTO root_admins (email, added_by) SELECT email, $2 FROM users WHERE email = $1 ON CONFLICT (email) DO NOTHING`, email, by)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := s.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, email).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return httpx.Fail(404, "user_not_found")
+		}
+	}
+	return ok(w)
+}
+
+func (s *Server) rootRevoke(w http.ResponseWriter, r *http.Request) error {
+	_, email, err := s.rootOwnerEmail(r, r.URL.Query().Get("email"))
+	if err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(r.Context(), `DELETE FROM root_admins WHERE email = $1`, email); err != nil {
+		return err
+	}
+	return ok(w)
 }
 
 func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) error {
@@ -92,7 +227,7 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) error {
 	return reply(w, 200, map[string]any{
 		"users": users, "activeUsers30d": activeUsers, "orgs": orgs, "members": members, "projects": projects,
 		"items": items, "requests": requests, "byPlan": byPlan, "signups": signups, "newOrgs": newOrgs,
-		"prices": map[string]int{plans.Pro: 290, plans.Agency: 990},
+		"prices": map[string]int{plans.Pro: plans.Current().Pro.Month, plans.Agency: plans.Current().Agency.Month, "seat": plans.Current().Pro.SeatPrice},
 	})
 }
 

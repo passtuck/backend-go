@@ -182,7 +182,7 @@ All settings come from environment variables.
 | `APP_NAME` | `Passtuck` | Product name shown in authenticator apps. |
 | `WEB_DIST` | `../frontend/dist` next to the binary | Folder with the built web client. If it is missing, only the API is served. |
 | `ALLOWED_ORIGINS` | `app://passtuck` | Comma-separated origins allowed for CORS, used by the desktop app. Add the admin panel origin here. |
-| `ADMIN_TOKEN` | — | Secret (32+ characters) for the `/api/admin` endpoints used by the admin panel. Without it the admin API is off. |
+| `ROOT_OWNER` | — | Comma-separated emails of admin panel owners. Owners sign in to Root with their app account and grant access to others by email in Root → «Доступ». |
 | `GUMROAD_PING_SECRET` | — | Secret (32+ characters) in the Gumroad Ping URL `/api/billing/gumroad/<secret>`. Each sale or renewal grants Pro or Agency to the team owned by the buyer's email for the paid period plus 3 days; a refund or dispute takes that period back. Without it the endpoint is off. |
 | `GUMROAD_PRODUCT` | `qgexra` | Gumroad product permalink whose sales are accepted. |
 | `GUMROAD_ACCEPT_TEST` | `false` | `true` lets Gumroad test purchases (the seller buying their own product) grant plans. For local testing only. |

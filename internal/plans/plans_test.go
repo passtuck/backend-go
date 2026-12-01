@@ -45,3 +45,32 @@ func TestLimits(t *testing.T) {
 		t.Fatalf("free log since: %v", got)
 	}
 }
+
+func TestCatalog(t *testing.T) {
+	defer current.Store(current.Load())
+	c := Default
+	c.Pro.Limits.Members = 30
+	c.Free.Month = 99
+	c.Agency.Discount = Discount{Percent: 20, Until: new(time.Time)}
+	if err := c.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Free.Month != 0 {
+		t.Fatal("free must stay free")
+	}
+	current.Store(&c)
+	if l := For(Pro, 2); l.Members != 32 {
+		t.Fatalf("pro members from catalog: %+v", l)
+	}
+	if For(Free, 5).Members != 10 {
+		t.Fatal("free ignores extra seats")
+	}
+	if a := c.Active(time.Now()); a.Agency.Discount.Percent != 0 {
+		t.Fatal("expired discount must be hidden")
+	}
+	bad := Default
+	bad.Pro.Discount.OfferCode = "a/b"
+	if bad.Normalize() == nil {
+		t.Fatal("offer code with slash accepted")
+	}
+}
