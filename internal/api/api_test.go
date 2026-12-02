@@ -91,6 +91,11 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+func newEnvWith(t *testing.T, tune func(*config.Config)) *env {
+	t.Helper()
 	if skipReason != "" {
 		t.Skip(skipReason)
 	}
@@ -104,6 +109,9 @@ func newEnv(t *testing.T) *env {
 	hub := events.NewHub(testDB, log)
 	rootEmail := "root-" + uuid()[:8] + "@example.com"
 	cfg := config.Config{AppName: "Passtuck", TrustProxy: true, TokenTTL: time.Hour, SessionIdle: 30 * time.Minute, AllowedOrigins: []string{"app://passtuck"}, RootOwners: []string{rootEmail}, GumroadSecret: testGumroadSecret, GumroadProduct: "qgexra"}
+	if tune != nil {
+		tune(&cfg)
+	}
 	server := New(Deps{
 		Config:         cfg,
 		DB:             testDB,

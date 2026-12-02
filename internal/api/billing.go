@@ -22,9 +22,9 @@ const billingGrace = 3 * 24 * time.Hour
 var recurrenceMonths = map[string]int{"monthly": 1, "quarterly": 3, "biannually": 6, "yearly": 12, "every_two_years": 24}
 
 type sale struct {
-	ID, Email, TeamEmail, Plan, Recurrence, Currency string
-	Cents                                            int
-	Test, Refunded                                   bool
+	ID, Email, TeamEmail, Plan, Recurrence, Currency, OfferCode string
+	Cents                                                       int
+	Test, Refunded, Recurring                                   bool
 }
 
 func parseGumroadSale(f url.Values, product string) (sale, bool) {
@@ -36,9 +36,11 @@ func parseGumroadSale(f url.Values, product string) (sale, bool) {
 		ID:         f.Get("sale_id"),
 		Email:      strings.ToLower(strings.TrimSpace(f.Get("email"))),
 		Recurrence: f.Get("recurrence"),
+		OfferCode:  f.Get("offer_code"),
 		Currency:   strings.ToLower(f.Get("currency")),
 		Test:       f.Get("test") == "true",
 		Refunded:   f.Get("refunded") == "true" || f.Get("disputed") == "true",
+		Recurring:  f.Get("is_recurring_charge") == "true",
 	}
 	s.Cents, _ = strconv.Atoi(f.Get("price"))
 	if s.Currency == "" {
@@ -145,6 +147,11 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 		}
 		if tag.RowsAffected() == 0 {
 			return errDuplicateSale
+		}
+		if status != "test" && !sl.Recurring {
+			if err := markPromoUsed(ctx, tx, sl.OfferCode, sl.ID); err != nil {
+				return err
+			}
 		}
 		if status == "applied" {
 			changed = *orgID

@@ -320,3 +320,20 @@ CREATE TABLE IF NOT EXISTS shares (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS shares_expires ON shares(expires_at);
+
+CREATE TABLE IF NOT EXISTS promo_codes (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     uuid UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  code        text NOT NULL UNIQUE,
+  percent     integer NOT NULL CHECK (percent BETWEEN 1 AND 100),
+  story       text NOT NULL DEFAULT '',
+  source      text NOT NULL DEFAULT 'story' CHECK (source IN ('story', 'root')),
+  note        text NOT NULL DEFAULT '',
+  max_uses    integer NOT NULL DEFAULT 1 CHECK (max_uses >= 1),
+  uses        integer NOT NULL DEFAULT 0,
+  created_by  text NOT NULL DEFAULT '',
+  gumroad_id  text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  used_at     timestamptz,
+  sale_id     text
+);
