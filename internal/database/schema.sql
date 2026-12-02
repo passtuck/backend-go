@@ -346,3 +346,16 @@ CREATE TABLE IF NOT EXISTS promo_holds (
   used_at    timestamptz
 );
 CREATE INDEX IF NOT EXISTS promo_holds_code ON promo_holds (code);
+CREATE TABLE IF NOT EXISTS user_events (
+  id          bigserial PRIMARY KEY,
+  user_id     uuid REFERENCES users(id) ON DELETE SET NULL,
+  email       text NOT NULL DEFAULT '',
+  kind        text NOT NULL,
+  result      text NOT NULL DEFAULT 'ok',
+  ip          text,
+  user_agent  text,
+  details     jsonb NOT NULL DEFAULT '{}',
+  at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_events_user_at ON user_events (user_id, at DESC);
+CREATE INDEX IF NOT EXISTS user_events_email_at ON user_events (email, at DESC);

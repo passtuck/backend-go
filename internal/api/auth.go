@@ -29,16 +29,16 @@ func validLocale(l *string) bool { return l == nil || *l == "uk" || *l == "en" }
 
 func (s *Server) authRoutes(r *httpx.Router) {
 	r.Handle("POST /api/auth/prelogin", s.prelogin, httpx.Public(), httpx.Limit(30))
-	r.Handle("POST /api/auth/register", s.register, httpx.Public(), httpx.Limit(10))
-	r.Handle("POST /api/auth/login", s.login, httpx.Public(), httpx.Limit(10))
+	r.Handle("POST /api/auth/register", s.track("register", s.register), httpx.Public(), httpx.Limit(10))
+	r.Handle("POST /api/auth/login", s.track("login", s.login), httpx.Public(), httpx.Limit(10))
 	r.Handle("GET /api/me", s.me)
-	r.Handle("PUT /api/me/totp-policy", s.setTotpPolicy)
+	r.Handle("PUT /api/me/totp-policy", s.track("2fa.policy", s.setTotpPolicy))
 	r.Handle("PUT /api/me/locale", s.setLocale)
 	r.Handle("PUT /api/me/theme", s.setTheme)
-	r.Handle("POST /api/auth/password", s.changePassword, httpx.Limit(10))
+	r.Handle("POST /api/auth/password", s.track("password.change", s.changePassword), httpx.Limit(10))
 	r.Handle("POST /api/2fa/setup", s.setup2fa, httpx.Limit(10))
-	r.Handle("POST /api/2fa/enable", s.enable2fa, httpx.Limit(10))
-	r.Handle("POST /api/2fa/disable", s.disable2fa, httpx.Limit(10))
+	r.Handle("POST /api/2fa/enable", s.track("2fa.enable", s.enable2fa), httpx.Limit(10))
+	r.Handle("POST /api/2fa/disable", s.track("2fa.disable", s.disable2fa), httpx.Limit(10))
 }
 
 func (s *Server) prelogin(w http.ResponseWriter, r *http.Request) error {

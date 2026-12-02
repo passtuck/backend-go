@@ -87,6 +87,7 @@ func (s *Server) routes() {
 	s.billingRoutes(r)
 	s.shareRoutes(r)
 	s.promoRoutes(r)
+	s.supportRoutes(r)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) error {

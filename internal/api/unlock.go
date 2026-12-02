@@ -21,10 +21,10 @@ var (
 )
 
 func (s *Server) unlockRoutes(r *httpx.Router) {
-	r.Handle("POST /api/unlock-devices", s.createUnlockDevice, httpx.Limit(20))
-	r.Handle("DELETE /api/unlock-devices/{id}", s.deleteUnlockDevice)
+	r.Handle("POST /api/unlock-devices", s.track("unlock.add", s.createUnlockDevice), httpx.Limit(20))
+	r.Handle("DELETE /api/unlock-devices/{id}", s.track("unlock.remove", s.deleteUnlockDevice))
 	r.Handle("POST /api/unlock-devices/{id}/challenge", s.unlockChallenge, httpx.Public(), httpx.Limit(15))
-	r.Handle("POST /api/unlock-devices/{id}/unlock", s.unlockDevice, httpx.Public(), httpx.Limit(15))
+	r.Handle("POST /api/unlock-devices/{id}/unlock", s.track("unlock", s.unlockDevice), httpx.Public(), httpx.Limit(15))
 }
 
 type passkeyBody struct {

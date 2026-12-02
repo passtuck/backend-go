@@ -101,6 +101,9 @@ func run() error {
 		if err := api.PurgeShares(ctx, db); err != nil {
 			log.Error("purge shares", "error", err)
 		}
+		if err := server.PruneEvents(ctx); err != nil {
+			log.Error("prune user events", "error", err)
+		}
 		if err := server.SyncOfferCodes(ctx); err != nil {
 			log.Error("sync offer codes", "error", err)
 		}
