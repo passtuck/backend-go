@@ -90,6 +90,9 @@ func loadPromo(ctx context.Context, q interface {
 }
 
 func (s *Server) getPromo(w http.ResponseWriter, r *http.Request) error {
+	if err := s.syncOfferCodes(r.Context(), me(r)); err != nil {
+		return err
+	}
 	p, err := loadPromo(r.Context(), s.DB, me(r))
 	if err != nil {
 		return err
@@ -240,4 +243,41 @@ func markPromoUsed(ctx context.Context, tx pgx.Tx, offerCode, saleID string) err
 		used_at = CASE WHEN uses + 1 >= max_uses THEN now() ELSE used_at END
 		WHERE code = $1 AND uses < max_uses`, offerCode, saleID)
 	return err
+}
+
+func (s *Server) SyncOfferCodes(ctx context.Context) error {
+	return s.syncOfferCodes(ctx, "")
+}
+
+func (s *Server) syncOfferCodes(ctx context.Context, userID string) error {
+	if s.Config.GumroadToken == "" {
+		return nil
+	}
+	rows, err := s.DB.Query(ctx, `SELECT code, percent, max_uses - uses FROM promo_codes
+		WHERE gumroad_id IS NULL AND uses < max_uses AND ($1 = '' OR user_id::text = $1) ORDER BY created_at LIMIT 50`, userID)
+	if err != nil {
+		return err
+	}
+	type pending struct {
+		code          string
+		percent, left int
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (pending, error) {
+		var p pending
+		return p, r.Scan(&p.code, &p.percent, &p.left)
+	})
+	if err != nil {
+		return err
+	}
+	for _, p := range list {
+		gid, err := s.createOfferCode(ctx, p.code, p.percent, p.left)
+		if err != nil {
+			s.Log.Error("gumroad offer code sync", "code", p.code, "error", err)
+			continue
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE promo_codes SET gumroad_id = $2 WHERE code = $1 AND gumroad_id IS NULL`, p.code, gid); err != nil {
+			return err
+		}
+	}
+	return nil
 }

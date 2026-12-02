@@ -101,6 +101,9 @@ func run() error {
 		if err := api.PurgeShares(ctx, db); err != nil {
 			log.Error("purge shares", "error", err)
 		}
+		if err := server.SyncOfferCodes(ctx); err != nil {
+			log.Error("sync offer codes", "error", err)
+		}
 	}, time.Hour)
 	go runJobs(ctx, log, func(context.Context) { server.Sweep() }, time.Minute)
 
