@@ -55,6 +55,7 @@ type promo struct {
 	Code      string      `json:"code"`
 	Percent   int         `json:"percent"`
 	Story     string      `json:"story"`
+	Plan      string      `json:"plan"`
 	CreatedAt httpx.Time  `json:"createdAt"`
 	UsedAt    *httpx.Time `json:"usedAt"`
 }
@@ -62,6 +63,8 @@ type promo struct {
 func (s *Server) promoRoutes(r *httpx.Router) {
 	r.Handle("GET /api/promo", s.getPromo)
 	r.Handle("POST /api/promo/claim", s.claimPromo, httpx.Limit(10))
+	r.Handle("DELETE /api/promo", s.declinePromo, httpx.Limit(10))
+	r.Handle("GET /api/promo/check/{code}", s.checkPromo, httpx.Public(), httpx.Limit(30))
 	r.Handle("GET /api/admin/promos", s.admin(s.adminPromos), httpx.Limit(60))
 	r.Handle("POST /api/admin/promos", s.admin(s.adminCreatePromo), httpx.Limit(30))
 	r.Handle("DELETE /api/admin/promos/{code}", s.admin(s.adminDeletePromo), httpx.Limit(30))
@@ -73,8 +76,8 @@ func loadPromo(ctx context.Context, q interface {
 	var p promo
 	var created time.Time
 	var used *time.Time
-	err := q.QueryRow(ctx, `SELECT code, percent, story, created_at, used_at FROM promo_codes WHERE user_id = $1`, userID).
-		Scan(&p.Code, &p.Percent, &p.Story, &created, &used)
+	err := q.QueryRow(ctx, `SELECT code, percent, story, plan, created_at, used_at FROM promo_codes WHERE user_id = $1 AND revoked_at IS NULL`, userID).
+		Scan(&p.Code, &p.Percent, &p.Story, &p.Plan, &created, &used)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -97,15 +100,19 @@ func (s *Server) getPromo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	eligible := false
+	eligible, claimed := false, p != nil
 	if p == nil {
+		var err error
+		if claimed, err = s.hasClaimed(r.Context(), me(r)); err != nil {
+			return err
+		}
 		paid, err := s.hasPaid(r.Context(), me(r))
 		if err != nil {
 			return err
 		}
-		eligible = !paid
+		eligible = !paid && !claimed
 	}
-	return reply(w, 200, map[string]any{"promo": p, "eligible": eligible})
+	return reply(w, 200, map[string]any{"promo": p, "eligible": eligible, "claimed": claimed})
 }
 
 func (s *Server) hasPaid(ctx context.Context, userID string) (bool, error) {
@@ -150,6 +157,13 @@ func (s *Server) claimPromo(w http.ResponseWriter, r *http.Request) error {
 	if paid {
 		return httpx.Fail(409, "promo_not_first")
 	}
+	claimed, err := s.hasClaimed(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if claimed {
+		return httpx.Fail(409, "promo_already_claimed")
+	}
 	percent := promoPercent(b.Score)
 	for attempt := 0; ; attempt++ {
 		code, err := newPromoCode()
@@ -184,6 +198,12 @@ func (s *Server) claimPromo(w http.ResponseWriter, r *http.Request) error {
 		}
 		if p != nil {
 			return reply(w, 200, map[string]any{"promo": p, "existing": !inserted})
+		}
+		if claimed, err := s.hasClaimed(ctx, userID); err != nil || claimed {
+			if err != nil {
+				return err
+			}
+			return httpx.Fail(409, "promo_already_claimed")
 		}
 		if attempt >= 5 {
 			return errors.New("promo code collision")
@@ -241,7 +261,7 @@ func markPromoUsed(ctx context.Context, tx pgx.Tx, offerCode, saleID string) err
 	}
 	_, err := tx.Exec(ctx, `UPDATE promo_codes SET uses = uses + 1, sale_id = $2,
 		used_at = CASE WHEN uses + 1 >= max_uses THEN now() ELSE used_at END
-		WHERE code = $1 AND uses < max_uses`, offerCode, saleID)
+		WHERE code = $1 AND revoked_at IS NULL AND uses < max_uses`, offerCode, saleID)
 	return err
 }
 
@@ -254,7 +274,7 @@ func (s *Server) syncOfferCodes(ctx context.Context, userID string) error {
 		return nil
 	}
 	rows, err := s.DB.Query(ctx, `SELECT code, percent, max_uses - uses FROM promo_codes
-		WHERE gumroad_id IS NULL AND uses < max_uses AND ($1 = '' OR user_id::text = $1) ORDER BY created_at LIMIT 50`, userID)
+		WHERE gumroad_id IS NULL AND revoked_at IS NULL AND uses < max_uses AND ($1 = '' OR user_id::text = $1) ORDER BY created_at LIMIT 50`, userID)
 	if err != nil {
 		return err
 	}
@@ -280,4 +300,56 @@ func (s *Server) syncOfferCodes(ctx context.Context, userID string) error {
 		}
 	}
 	return nil
+}
+
+func (s *Server) hasClaimed(ctx context.Context, userID string) (bool, error) {
+	var claimed bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM promo_codes WHERE user_id = $1)`, userID).Scan(&claimed)
+	return claimed, err
+}
+
+func (s *Server) revokePromo(ctx context.Context, code string, gid *string) error {
+	if gid != nil && *gid != "" {
+		if err := s.deleteOfferCode(ctx, *gid); err != nil {
+			s.Log.Error("gumroad delete offer code", "code", code, "err", err)
+			return httpx.Fail(502, "promo_unavailable")
+		}
+	}
+	_, err := s.DB.Exec(ctx, `UPDATE promo_codes SET revoked_at = now(), gumroad_id = NULL WHERE code = $1 AND revoked_at IS NULL`, code)
+	return err
+}
+
+func (s *Server) declinePromo(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	var code string
+	var gid *string
+	err := s.DB.QueryRow(ctx, `SELECT code, gumroad_id FROM promo_codes WHERE user_id = $1 AND revoked_at IS NULL AND used_at IS NULL`, me(r)).Scan(&code, &gid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.revokePromo(ctx, code, gid); err != nil {
+		return err
+	}
+	return ok(w)
+}
+
+func (s *Server) checkPromo(w http.ResponseWriter, r *http.Request) error {
+	code := strings.ToUpper(strings.TrimSpace(r.PathValue("code")))
+	w.Header().Set("Cache-Control", "no-store")
+	if !customCode.MatchString(code) {
+		return reply(w, 200, map[string]any{"valid": false})
+	}
+	var percent int
+	var plan string
+	err := s.DB.QueryRow(r.Context(), `SELECT percent, plan FROM promo_codes WHERE code = $1 AND revoked_at IS NULL AND uses < max_uses`, code).Scan(&percent, &plan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return reply(w, 200, map[string]any{"valid": false})
+	}
+	if err != nil {
+		return err
+	}
+	return reply(w, 200, map[string]any{"valid": true, "code": code, "percent": percent, "plan": plan})
 }

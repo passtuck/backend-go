@@ -21,6 +21,8 @@ type adminPromo struct {
 	Code      string      `json:"code"`
 	Percent   int         `json:"percent"`
 	Source    string      `json:"source"`
+	Plan      string      `json:"plan"`
+	Revoked   bool        `json:"revoked"`
 	Story     string      `json:"story"`
 	Note      string      `json:"note"`
 	MaxUses   int         `json:"maxUses"`
@@ -34,7 +36,7 @@ type adminPromo struct {
 
 func (s *Server) adminPromos(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.DB.Query(r.Context(), `
-		SELECT p.code, p.percent, p.source, p.story, p.note, p.max_uses, p.uses, u.email, p.created_by, p.gumroad_id IS NOT NULL, p.created_at, p.used_at
+		SELECT p.code, p.percent, p.source, p.plan, p.revoked_at IS NOT NULL, p.story, p.note, p.max_uses, p.uses, u.email, p.created_by, p.gumroad_id IS NOT NULL, p.created_at, p.used_at
 		FROM promo_codes p LEFT JOIN users u ON u.id = p.user_id
 		ORDER BY p.created_at DESC LIMIT 500`)
 	if err != nil {
@@ -44,7 +46,7 @@ func (s *Server) adminPromos(w http.ResponseWriter, r *http.Request) error {
 		var p adminPromo
 		var created time.Time
 		var used *time.Time
-		if err := row.Scan(&p.Code, &p.Percent, &p.Source, &p.Story, &p.Note, &p.MaxUses, &p.Uses, &p.Email, &p.CreatedBy, &p.Gumroad, &created, &used); err != nil {
+		if err := row.Scan(&p.Code, &p.Percent, &p.Source, &p.Plan, &p.Revoked, &p.Story, &p.Note, &p.MaxUses, &p.Uses, &p.Email, &p.CreatedBy, &p.Gumroad, &created, &used); err != nil {
 			return p, err
 		}
 		p.CreatedAt = httpx.TimeOf(created)
@@ -83,14 +85,20 @@ func (s *Server) adminCreatePromo(w http.ResponseWriter, r *http.Request) error 
 		Percent int    `json:"percent"`
 		MaxUses int    `json:"maxUses"`
 		Note    string `json:"note"`
+		Plan    string `json:"plan"`
+		Email   string `json:"email"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
 	}
 	b.Code = strings.ToUpper(strings.TrimSpace(b.Code))
 	b.Note = strings.TrimSpace(b.Note)
+	b.Email = strings.ToLower(strings.TrimSpace(b.Email))
+	if b.Email != "" {
+		b.MaxUses = 1
+	}
 	if err := httpx.Require(b.Percent >= 1 && b.Percent <= 100 && b.MaxUses >= 1 && b.MaxUses <= 100000 &&
-		len(b.Note) <= 200 && (b.Code == "" || customCode.MatchString(b.Code))); err != nil {
+		len(b.Note) <= 200 && (b.Plan == "" || b.Plan == "pro" || b.Plan == "agency") && (b.Code == "" || customCode.MatchString(b.Code))); err != nil {
 		return err
 	}
 	a, err := s.rootAccess(r)
@@ -98,6 +106,28 @@ func (s *Server) adminCreatePromo(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	ctx := r.Context()
+	var userID *string
+	if b.Email != "" {
+		var id string
+		err := s.DB.QueryRow(ctx, `SELECT id::text FROM users WHERE lower(email) = $1`, b.Email).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.Fail(404, "user_not_found")
+		}
+		if err != nil {
+			return err
+		}
+		var active bool
+		if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM promo_codes WHERE user_id = $1 AND revoked_at IS NULL)`, id).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return httpx.Fail(409, "promo_user_has")
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE promo_codes SET user_id = NULL WHERE user_id = $1 AND revoked_at IS NOT NULL`, id); err != nil {
+			return err
+		}
+		userID = &id
+	}
 	code := b.Code
 	for attempt := 0; ; attempt++ {
 		if b.Code == "" {
@@ -105,8 +135,8 @@ func (s *Server) adminCreatePromo(w http.ResponseWriter, r *http.Request) error 
 				return err
 			}
 		}
-		_, err = s.DB.Exec(ctx, `INSERT INTO promo_codes (code, percent, source, note, max_uses, created_by) VALUES ($1, $2, 'root', $3, $4, $5)`,
-			code, b.Percent, b.Note, b.MaxUses, a.email)
+		_, err = s.DB.Exec(ctx, `INSERT INTO promo_codes (code, percent, source, note, max_uses, created_by, plan, user_id) VALUES ($1, $2, 'root', $3, $4, $5, $6, $7)`,
+			code, b.Percent, b.Note, b.MaxUses, a.email, b.Plan, userID)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			if b.Code != "" {
@@ -142,18 +172,28 @@ func (s *Server) adminDeletePromo(w http.ResponseWriter, r *http.Request) error 
 	}
 	ctx := r.Context()
 	var gid *string
-	err := s.DB.QueryRow(ctx, `SELECT gumroad_id FROM promo_codes WHERE code = $1`, code).Scan(&gid)
+	var owned, revoked bool
+	err := s.DB.QueryRow(ctx, `SELECT gumroad_id, user_id IS NOT NULL, revoked_at IS NOT NULL FROM promo_codes WHERE code = $1`, code).Scan(&gid, &owned, &revoked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
+	if owned && !revoked {
+		if err := s.revokePromo(ctx, code, gid); err != nil {
+			return err
+		}
+		return ok(w)
+	}
 	if gid != nil && *gid != "" {
 		if err := s.deleteOfferCode(ctx, *gid); err != nil {
 			s.Log.Error("gumroad delete offer code", "err", err)
 			return httpx.Fail(502, "promo_unavailable")
 		}
+	}
+	if owned {
+		return ok(w)
 	}
 	if _, err := s.DB.Exec(ctx, `DELETE FROM promo_codes WHERE code = $1`, code); err != nil {
 		return err

@@ -337,3 +337,5 @@ CREATE TABLE IF NOT EXISTS promo_codes (
   used_at     timestamptz,
   sale_id     text
 );
+ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT '';
+ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
