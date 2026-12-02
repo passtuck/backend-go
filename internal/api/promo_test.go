@@ -310,3 +310,42 @@ func (f *fakeGumroad) setFail(v bool) {
 	f.fail = v
 	f.mu.Unlock()
 }
+
+func TestPromoActivateAndDecline(t *testing.T) {
+	e := newEnv(t)
+	pub := e.expect(e.call("POST", "/api/admin/promos", e.root(), map[string]any{"code": "SPRING-25", "percent": 25, "maxUses": 2, "note": "", "plan": "pro"}), 200, "create public")
+	if pub.body["code"] != "SPRING-25" {
+		t.Fatalf("public code: %s", pub.raw)
+	}
+	e.expect(e.call("GET", "/api/promo/check/spring-25", "", nil), 200, "check")
+
+	u := e.register("holder")
+	e.expect(e.call("POST", "/api/promo/activate", u.token, map[string]any{"code": "NOPE-0000"}), 404, "unknown code")
+	a := promoOf(e.expect(e.call("POST", "/api/promo/activate", u.token, map[string]any{"code": " spring-25 "}), 200, "activate"))
+	if a == nil || a["code"] != "SPRING-25" || a["percent"] != float64(25) || a["plan"] != "pro" {
+		t.Fatalf("activated: %v", a)
+	}
+	if p := promoOf(e.expect(e.call("GET", "/api/promo", u.token, nil), 200, "get held")); p == nil || p["code"] != "SPRING-25" {
+		t.Fatalf("held promo not on account: %v", p)
+	}
+
+	other := e.register("other")
+	mine := promoOf(e.expect(e.call("POST", "/api/promo/claim", other.token, map[string]any{"story": "intro", "score": 100}), 200, "story claim"))
+	e.expect(e.call("POST", "/api/promo/activate", u.token, map[string]any{"code": mine["code"]}), 404, "someone else's personal code")
+	e.expect(e.call("POST", "/api/promo/activate", other.token, map[string]any{"code": "SPRING-25"}), 409, "has own active code")
+
+	e.expect(e.call("DELETE", "/api/promo", u.token, nil), 200, "decline held")
+	if p := promoOf(e.expect(e.call("GET", "/api/promo", u.token, nil), 200, "after decline")); p != nil {
+		t.Fatalf("held promo survived decline: %v", p)
+	}
+	e.expect(e.call("POST", "/api/promo/activate", u.token, map[string]any{"code": "SPRING-25"}), 200, "reactivate")
+
+	if c := e.promoSale("hold-"+uuid()[:8], u.email, "SPRING-25"); c != 200 {
+		t.Fatalf("ping: %d", c)
+	}
+	if p := promoOf(e.expect(e.call("GET", "/api/promo", u.token, nil), 200, "after sale")); p == nil || p["usedAt"] == nil {
+		t.Fatalf("held promo not marked used: %v", p)
+	}
+	e.expect(e.call("DELETE", "/api/promo", u.token, nil), 404, "cannot decline used")
+	e.expect(e.call("POST", "/api/promo/activate", u.token, map[string]any{"code": "SPRING-25"}), 409, "same public code twice")
+}

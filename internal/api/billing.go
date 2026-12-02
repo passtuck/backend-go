@@ -155,7 +155,7 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 			return errDuplicateSale
 		}
 		if status != "test" && !sl.Recurring {
-			if err := markPromoUsed(ctx, tx, sl.OfferCode, sl.ID); err != nil {
+			if err := markPromoUsed(ctx, tx, sl.OfferCode, sl.ID, sl.Email, sl.TeamEmail); err != nil {
 				return err
 			}
 		}

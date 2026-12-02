@@ -339,3 +339,10 @@ CREATE TABLE IF NOT EXISTS promo_codes (
 );
 ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT '';
 ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS revoked_at timestamptz;
+CREATE TABLE IF NOT EXISTS promo_holds (
+  user_id    uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code       text NOT NULL REFERENCES promo_codes(code) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  used_at    timestamptz
+);
+CREATE INDEX IF NOT EXISTS promo_holds_code ON promo_holds (code);

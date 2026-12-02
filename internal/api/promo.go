@@ -64,6 +64,7 @@ func (s *Server) promoRoutes(r *httpx.Router) {
 	r.Handle("GET /api/promo", s.getPromo)
 	r.Handle("POST /api/promo/claim", s.claimPromo, httpx.Limit(10))
 	r.Handle("DELETE /api/promo", s.declinePromo, httpx.Limit(10))
+	r.Handle("POST /api/promo/activate", s.activatePromo, httpx.Limit(10))
 	r.Handle("GET /api/promo/check/{code}", s.checkPromo, httpx.Public(), httpx.Limit(30))
 	r.Handle("GET /api/admin/promos", s.admin(s.adminPromos), httpx.Limit(60))
 	r.Handle("POST /api/admin/promos", s.admin(s.adminCreatePromo), httpx.Limit(30))
@@ -78,6 +79,11 @@ func loadPromo(ctx context.Context, q interface {
 	var used *time.Time
 	err := q.QueryRow(ctx, `SELECT code, percent, story, plan, created_at, used_at FROM promo_codes WHERE user_id = $1 AND revoked_at IS NULL`, userID).
 		Scan(&p.Code, &p.Percent, &p.Story, &p.Plan, &created, &used)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = q.QueryRow(ctx, `SELECT c.code, c.percent, c.story, c.plan, h.created_at, h.used_at FROM promo_holds h JOIN promo_codes c ON c.code = h.code
+			WHERE h.user_id = $1 AND c.revoked_at IS NULL AND (h.used_at IS NOT NULL OR c.uses < c.max_uses)`, userID).
+			Scan(&p.Code, &p.Percent, &p.Story, &p.Plan, &created, &used)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -162,6 +168,12 @@ func (s *Server) claimPromo(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if claimed {
+		if p, err := loadPromo(ctx, s.DB, userID); err != nil || p != nil {
+			if err != nil {
+				return err
+			}
+			return reply(w, 200, map[string]any{"promo": p, "existing": true})
+		}
 		return httpx.Fail(409, "promo_already_claimed")
 	}
 	percent := promoPercent(b.Score)
@@ -254,10 +266,14 @@ func (s *Server) createOfferCode(ctx context.Context, code string, percent, maxU
 	return out.OfferCode.ID, nil
 }
 
-func markPromoUsed(ctx context.Context, tx pgx.Tx, offerCode, saleID string) error {
+func markPromoUsed(ctx context.Context, tx pgx.Tx, offerCode, saleID string, emails ...string) error {
 	offerCode = strings.ToUpper(strings.TrimSpace(offerCode))
 	if offerCode == "" {
 		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE promo_holds SET used_at = now() WHERE code = $1 AND used_at IS NULL
+		AND user_id IN (SELECT id FROM users WHERE lower(email) = ANY($2))`, offerCode, emails); err != nil {
+		return err
 	}
 	_, err := tx.Exec(ctx, `UPDATE promo_codes SET uses = uses + 1, sale_id = $2,
 		used_at = CASE WHEN uses + 1 >= max_uses THEN now() ELSE used_at END
@@ -325,7 +341,14 @@ func (s *Server) declinePromo(w http.ResponseWriter, r *http.Request) error {
 	var gid *string
 	err := s.DB.QueryRow(ctx, `SELECT code, gumroad_id FROM promo_codes WHERE user_id = $1 AND revoked_at IS NULL AND used_at IS NULL`, me(r)).Scan(&code, &gid)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return httpx.ErrNotFound
+		tag, err := s.DB.Exec(ctx, `DELETE FROM promo_holds WHERE user_id = $1 AND used_at IS NULL`, me(r))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return httpx.ErrNotFound
+		}
+		return ok(w)
 	}
 	if err != nil {
 		return err
@@ -334,6 +357,54 @@ func (s *Server) declinePromo(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return ok(w)
+}
+
+func (s *Server) activatePromo(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		Code string `json:"code"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	code := strings.ToUpper(strings.TrimSpace(b.Code))
+	if !customCode.MatchString(code) {
+		return httpx.Fail(404, "promo_invalid")
+	}
+	ctx := r.Context()
+	userID := me(r)
+	var owner *string
+	err := s.DB.QueryRow(ctx, `SELECT user_id::text FROM promo_codes WHERE code = $1 AND revoked_at IS NULL AND uses < max_uses`, code).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.Fail(404, "promo_invalid")
+	}
+	if err != nil {
+		return err
+	}
+	if owner != nil && *owner != userID {
+		return httpx.Fail(404, "promo_invalid")
+	}
+	if owner == nil {
+		var busy bool
+		if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM promo_codes WHERE user_id = $1 AND revoked_at IS NULL AND used_at IS NULL)
+			OR EXISTS (SELECT 1 FROM promo_holds WHERE user_id = $1 AND used_at IS NOT NULL AND code = $2)`, userID, code).Scan(&busy); err != nil {
+			return err
+		}
+		if busy {
+			return httpx.Fail(409, "promo_user_has")
+		}
+		if _, err := s.DB.Exec(ctx, `INSERT INTO promo_holds (user_id, code) VALUES ($1, $2)
+			ON CONFLICT (user_id) DO UPDATE SET code = EXCLUDED.code, created_at = now(), used_at = NULL`, userID, code); err != nil {
+			return err
+		}
+	}
+	p, err := loadPromo(ctx, s.DB, userID)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return httpx.Fail(404, "promo_invalid")
+	}
+	return reply(w, 200, map[string]any{"promo": p})
 }
 
 func (s *Server) checkPromo(w http.ResponseWriter, r *http.Request) error {
