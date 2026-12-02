@@ -155,6 +155,9 @@ func (s *Server) adminCreatePromo(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		s.Log.Error("gumroad offer code", "err", err)
 		_, _ = s.DB.Exec(context.WithoutCancel(ctx), `DELETE FROM promo_codes WHERE code = $1`, code)
+		if strings.Contains(err.Error(), "$0.99") {
+			return httpx.Fail(422, "promo_percent_gumroad")
+		}
 		return httpx.Fail(502, "promo_unavailable")
 	}
 	if gid != "" {
