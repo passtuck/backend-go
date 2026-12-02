@@ -27,9 +27,15 @@ type sale struct {
 	Test, Refunded, Recurring                                   bool
 }
 
-func parseGumroadSale(f url.Values, product string) (sale, bool) {
+func parseGumroadSale(f url.Values, product string, productID ...string) (sale, bool) {
 	link := f.Get("product_permalink")
-	if product == "" || !(link == product || strings.HasSuffix(link, "/"+product) || f.Get("short_product_id") == product) {
+	matched := product != "" && (link == product || strings.HasSuffix(link, "/"+product) || f.Get("short_product_id") == product)
+	for _, id := range productID {
+		if id != "" && f.Get("product_id") == id {
+			matched = true
+		}
+	}
+	if !matched {
 		return sale{}, false
 	}
 	s := sale{
@@ -95,7 +101,7 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 	if err := r.ParseForm(); err != nil {
 		return httpx.ErrInvalidRequest
 	}
-	sl, valid := parseGumroadSale(r.PostForm, s.Config.GumroadProduct)
+	sl, valid := parseGumroadSale(r.PostForm, s.Config.GumroadProduct, s.Config.GumroadProdID)
 	if !valid {
 		return ok(w)
 	}
