@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,7 +54,7 @@ func Load() (Config, error) {
 	}
 	return Config{
 		AppName:        env("APP_NAME", "Passtuck"),
-		Addr:           fmt.Sprintf("%s:%d", env("HOST", "0.0.0.0"), port),
+		Addr:           net.JoinHostPort(os.Getenv("HOST"), strconv.Itoa(port)),
 		DatabaseURL:    env("DATABASE_URL", "postgres://passtuck:passtuck@localhost:5432/passtuck"),
 		WebDist:        env("WEB_DIST", defaultWebDist()),
 		AllowedOrigins: origins,

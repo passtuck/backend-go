@@ -1,5 +1,4 @@
 .git
-bin
-docs
+Dockerfile
+railway.json
 *.md
-LICENSE
