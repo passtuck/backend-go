@@ -386,3 +386,11 @@ CREATE TABLE IF NOT EXISTS telegram_support (
   chat_id            bigint NOT NULL,
   at                 timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS telegram_tickets (
+  op_chat     bigint NOT NULL,
+  message_id  bigint NOT NULL,
+  user_chat   bigint NOT NULL,
+  at          timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (op_chat, message_id)
+);
+DROP TABLE IF EXISTS telegram_support;

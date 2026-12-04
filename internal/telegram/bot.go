@@ -28,6 +28,7 @@ const (
 	modeNone mode = iota
 	modeSupport
 	modeCode
+	modeReply
 )
 
 type Bot struct {
@@ -43,6 +44,8 @@ type Bot struct {
 	username string
 	modes    map[int64]mode
 	pending  map[int64]string
+	replyTo  map[int64]int64
+	ops      []string
 }
 
 type Options struct {
@@ -51,6 +54,7 @@ type Options struct {
 	SiteURL     string
 	SupportChat int64
 	SupportMail string
+	Operators   []string
 }
 
 func New(db *database.DB, log *slog.Logger, o Options) *Bot {
@@ -67,6 +71,8 @@ func New(db *database.DB, log *slog.Logger, o Options) *Bot {
 		supportMail: o.SupportMail,
 		modes:       map[int64]mode{},
 		pending:     map[int64]string{},
+		replyTo:     map[int64]int64{},
+		ops:         o.Operators,
 	}
 }
 
@@ -210,6 +216,9 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) {
 		b.onContact(ctx, m)
 		return
 	}
+	if !strings.HasPrefix(m.Text, "/") && (m.ReplyToMessage != nil || b.getMode(chat) == modeReply) && b.isOperator(ctx, chat) && b.operatorReply(ctx, m) {
+		return
+	}
 	text := strings.TrimSpace(m.Text)
 	if strings.HasPrefix(text, "/") {
 		cmd, arg, _ := strings.Cut(text, " ")
@@ -281,6 +290,14 @@ func (b *Bot) onCallback(ctx context.Context, q *CallbackQuery) {
 		_ = b.client.Edit(ctx, chat, msg, text, kb)
 	case data == "faq":
 		b.sendFAQ(ctx, chat, msg)
+	case strings.HasPrefix(data, "reply:"):
+		var userChat int64
+		if _, err := fmt.Sscanf(strings.TrimPrefix(data, "reply:"), "%d", &userChat); err != nil || !b.isOperator(ctx, chat) {
+			return
+		}
+		b.setReplyTarget(chat, userChat)
+		b.setMode(chat, modeReply)
+		_, _ = b.client.Send(ctx, chat, "✍️ Напишіть відповідь одним повідомленням — можна з фото. Її надішлемо користувачу від імені підтримки.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
 	case strings.HasPrefix(data, "faq:"):
 		b.sendAnswer(ctx, chat, msg, strings.TrimPrefix(data, "faq:"))
 	}
@@ -352,6 +369,9 @@ func (b *Bot) menu(ctx context.Context, u *User, note string) (string, *InlineKe
 	var rows [][]InlineButton
 	if l != nil {
 		sb.WriteString(fmt.Sprintf("Акаунт: <b>%s</b>\n", html.EscapeString(l.email)))
+		if b.isOperator(ctx, u.ID) {
+			sb.WriteString("🎧 Ви — оператор підтримки: звернення користувачів приходять сюди.\n")
+		}
 		if b.miniApp() {
 			sb.WriteString("Відкрийте сховище — паролі розшифруються лише на вашому пристрої.")
 		} else {
@@ -518,8 +538,52 @@ func (b *Bot) sendAccount(ctx context.Context, chat, msg int64, tgUser int64) {
 	_, _ = b.client.Send(ctx, chat, text, kb)
 }
 
+func (b *Bot) operators(ctx context.Context) []int64 {
+	if len(b.ops) == 0 {
+		return nil
+	}
+	rows, err := b.db.Query(ctx, `
+		SELECT t.chat_id FROM telegram_links t JOIN users u ON u.id = t.user_id
+		WHERE lower(u.email) = ANY($1)`, b.ops)
+	if err != nil {
+		b.log.Warn("telegram: load operators", "error", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (b *Bot) isOperator(ctx context.Context, chat int64) bool {
+	for _, id := range b.operators(ctx) {
+		if id == chat {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Bot) supportTargets(ctx context.Context, from int64) []int64 {
+	var out []int64
+	if b.supportChat != 0 {
+		out = append(out, b.supportChat)
+	}
+	for _, id := range b.operators(ctx) {
+		if id != from {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (b *Bot) askSupport(ctx context.Context, chat int64) {
-	if b.supportChat == 0 {
+	if len(b.supportTargets(ctx, chat)) == 0 {
 		_, _ = b.client.Send(ctx, chat, fmt.Sprintf("🆘 <b>Підтримка</b>\n\nНапишіть нам на %s — відповімо якнайшвидше.", html.EscapeString(b.supportMail)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 			{b.siteButton("❓ Питання й відповіді", "/faq")},
 			{{Text: "⬅️ Головне меню", CallbackData: "menu"}},
@@ -527,7 +591,16 @@ func (b *Bot) askSupport(ctx context.Context, chat int64) {
 		return
 	}
 	b.setMode(chat, modeSupport)
-	_, _ = b.client.Send(ctx, chat, "🆘 <b>Підтримка</b>\n\nОпишіть питання одним повідомленням — можна з фото чи скриншотом. Ми відповімо тут же.\n\n⚠️ Ніколи не надсилайте паролі чи майстер-пароль — підтримка їх не потребує.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
+	_, _ = b.client.Send(ctx, chat, "🆘 <b>Підтримка</b>\n\nОпишіть питання одним повідомленням — можна з фото чи скриншотом. Ми відповімо тут же, у цьому чаті.\n\n⚠️ Ніколи не надсилайте паролі чи майстер-пароль — підтримка їх не потребує.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
+}
+
+func (b *Bot) saveTicket(ctx context.Context, opChat, messageID, userChat int64) {
+	if messageID == 0 {
+		return
+	}
+	_, _ = b.db.Exec(ctx, `
+		INSERT INTO telegram_tickets (op_chat, message_id, user_chat) VALUES ($1, $2, $3)
+		ON CONFLICT (op_chat, message_id) DO UPDATE SET user_chat = EXCLUDED.user_chat`, opChat, messageID, userChat)
 }
 
 func (b *Bot) forwardSupport(ctx context.Context, m *Message) {
@@ -537,7 +610,7 @@ func (b *Bot) forwardSupport(ctx context.Context, m *Message) {
 	if m.From.Username != "" {
 		who += " (@" + html.EscapeString(m.From.Username) + ")"
 	}
-	header := fmt.Sprintf("🆘 Звернення від %s\nTelegram ID: <code>%d</code>", who, m.From.ID)
+	header := fmt.Sprintf("🆘 <b>Звернення</b> від %s\nTelegram ID: <code>%d</code>", who, m.From.ID)
 	if l, _ := b.linkOf(ctx, m.From.ID); l != nil {
 		header += "\nАкаунт: " + html.EscapeString(l.email)
 		if l.phone != "" {
@@ -546,38 +619,90 @@ func (b *Bot) forwardSupport(ctx context.Context, m *Message) {
 	} else if p := b.phoneOf(ctx, m.From.ID); p != "" {
 		header += "\nТелефон: " + html.EscapeString(p)
 	}
-	header += "\n\nЩоб відповісти, зробіть reply на це або наступне повідомлення."
-	h, err := b.client.Send(ctx, b.supportChat, header, nil)
-	if err != nil {
-		b.log.Error("telegram: forward support header", "error", err)
+	header += "\n\nНатисніть «Відповісти» або зробіть reply на повідомлення."
+	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "✍️ Відповісти", CallbackData: fmt.Sprintf("reply:%d", chat)}}}}
+	delivered := 0
+	for _, target := range b.supportTargets(ctx, chat) {
+		h, err := b.client.Send(ctx, target, header, kb)
+		if err != nil {
+			b.log.Warn("telegram: support header", "error", err)
+			continue
+		}
+		b.saveTicket(ctx, target, h.MessageID, chat)
+		copied, err := b.client.Copy(ctx, target, chat, m.MessageID, h.MessageID)
+		if err != nil {
+			b.log.Warn("telegram: support message", "error", err)
+			continue
+		}
+		b.saveTicket(ctx, target, copied, chat)
+		delivered++
+	}
+	if delivered == 0 {
 		_, _ = b.client.Send(ctx, chat, fmt.Sprintf("Не вдалося надіслати звернення. Напишіть нам на %s.", html.EscapeString(b.supportMail)), nil)
 		return
 	}
-	copied, err := b.client.Copy(ctx, b.supportChat, chat, m.MessageID, h.MessageID)
-	if err != nil {
-		b.log.Error("telegram: forward support message", "error", err)
-	}
-	_, _ = b.db.Exec(ctx, `INSERT INTO telegram_support (support_message_id, chat_id) VALUES ($1, $3), ($2, $3) ON CONFLICT DO NOTHING`, h.MessageID, copied, chat)
 	_, _ = b.client.Send(ctx, chat, "✅ Отримали! Відповімо тут, у цьому чаті.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "⬅️ Головне меню", CallbackData: "menu"}}}})
+}
+
+func (b *Bot) ticketOf(ctx context.Context, opChat, messageID int64) int64 {
+	var userChat int64
+	_ = b.db.QueryRow(ctx, `SELECT user_chat FROM telegram_tickets WHERE op_chat = $1 AND message_id = $2`, opChat, messageID).Scan(&userChat)
+	return userChat
+}
+
+func (b *Bot) deliverAnswer(ctx context.Context, m *Message, userChat int64) bool {
+	if _, err := b.client.Send(ctx, userChat, "💬 <b>Відповідь підтримки Passtuck:</b>", nil); err != nil {
+		b.log.Warn("telegram: relay header", "error", err)
+		return false
+	}
+	if _, err := b.client.Copy(ctx, userChat, m.Chat.ID, m.MessageID, 0); err != nil {
+		b.log.Warn("telegram: relay answer", "error", err)
+		return false
+	}
+	_, _ = b.client.Send(ctx, userChat, "Залишилися питання?", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "🆘 Написати ще", CallbackData: "support"}, {Text: "⬅️ Меню", CallbackData: "menu"}}}})
+	return true
 }
 
 func (b *Bot) relayAnswer(ctx context.Context, m *Message) {
 	if m.ReplyToMessage == nil || m.From == nil || m.From.IsBot {
 		return
 	}
-	var chat int64
-	if err := b.db.QueryRow(ctx, `SELECT chat_id FROM telegram_support WHERE support_message_id = $1`, m.ReplyToMessage.MessageID).Scan(&chat); err != nil {
-		return
+	if userChat := b.ticketOf(ctx, m.Chat.ID, m.ReplyToMessage.MessageID); userChat != 0 {
+		b.deliverAnswer(ctx, m, userChat)
 	}
-	if _, err := b.client.Send(ctx, chat, "💬 <b>Відповідь підтримки Passtuck:</b>", nil); err != nil {
-		b.log.Warn("telegram: relay header", "error", err)
-		return
+}
+
+func (b *Bot) operatorReply(ctx context.Context, m *Message) bool {
+	chat := m.Chat.ID
+	var userChat int64
+	if m.ReplyToMessage != nil {
+		userChat = b.ticketOf(ctx, chat, m.ReplyToMessage.MessageID)
 	}
-	if _, err := b.client.Copy(ctx, chat, m.Chat.ID, m.MessageID, 0); err != nil {
-		b.log.Warn("telegram: relay answer", "error", err)
-		return
+	if userChat == 0 && b.getMode(chat) == modeReply {
+		userChat = b.replyTarget(chat)
 	}
-	_, _ = b.client.Send(ctx, chat, "Залишилися питання?", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "🆘 Написати ще", CallbackData: "support"}, {Text: "⬅️ Меню", CallbackData: "menu"}}}})
+	if userChat == 0 {
+		return false
+	}
+	b.setMode(chat, modeNone)
+	if b.deliverAnswer(ctx, m, userChat) {
+		_, _ = b.client.Send(ctx, chat, "✅ Відповідь надіслано.", nil)
+	} else {
+		_, _ = b.client.Send(ctx, chat, "Не вдалося надіслати відповідь: можливо, користувач зупинив бота.", nil)
+	}
+	return true
+}
+
+func (b *Bot) setReplyTarget(chat, userChat int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.replyTo[chat] = userChat
+}
+
+func (b *Bot) replyTarget(chat int64) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.replyTo[chat]
 }
 
 var faq = []struct{ q, a string }{
