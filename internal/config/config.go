@@ -26,6 +26,10 @@ type Config struct {
 	GumroadTest    bool
 	GumroadToken   string
 	GumroadProdID  string
+	TelegramToken  string
+	TelegramChat   int64
+	PublicURL      string
+	SiteURL        string
 }
 
 func Load() (Config, error) {
@@ -64,7 +68,16 @@ func Load() (Config, error) {
 		GumroadTest:    os.Getenv("GUMROAD_ACCEPT_TEST") == "true",
 		GumroadToken:   strings.TrimSpace(os.Getenv("GUMROAD_ACCESS_TOKEN")),
 		GumroadProdID:  strings.TrimSpace(os.Getenv("GUMROAD_PRODUCT_ID")),
+		TelegramToken:  strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
+		TelegramChat:   telegramChat(),
+		PublicURL:      strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
+		SiteURL:        strings.TrimRight(env("SITE_URL", "https://passtuck.com"), "/"),
 	}, nil
+}
+
+func telegramChat() int64 {
+	id, _ := strconv.ParseInt(strings.TrimSpace(os.Getenv("TELEGRAM_SUPPORT_CHAT_ID")), 10, 64)
+	return id
 }
 
 func rootOwners() []string {

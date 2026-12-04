@@ -359,3 +359,30 @@ CREATE TABLE IF NOT EXISTS user_events (
 );
 CREATE INDEX IF NOT EXISTS user_events_user_at ON user_events (user_id, at DESC);
 CREATE INDEX IF NOT EXISTS user_events_email_at ON user_events (email, at DESC);
+CREATE TABLE IF NOT EXISTS telegram_contacts (
+  tg_user_id  bigint PRIMARY KEY,
+  chat_id     bigint NOT NULL,
+  username    text NOT NULL DEFAULT '',
+  first_name  text NOT NULL DEFAULT '',
+  phone       text,
+  phone_at    timestamptz,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS telegram_links (
+  user_id     uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  tg_user_id  bigint NOT NULL UNIQUE,
+  chat_id     bigint NOT NULL,
+  username    text NOT NULL DEFAULT '',
+  linked_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS telegram_link_codes (
+  code_hash   text PRIMARY KEY,
+  user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at  timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS telegram_link_codes_user ON telegram_link_codes (user_id);
+CREATE TABLE IF NOT EXISTS telegram_support (
+  support_message_id bigint PRIMARY KEY,
+  chat_id            bigint NOT NULL,
+  at                 timestamptz NOT NULL DEFAULT now()
+);

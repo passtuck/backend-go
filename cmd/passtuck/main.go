@@ -24,6 +24,7 @@ import (
 	"github.com/passtuck/backend-go/internal/plans"
 	"github.com/passtuck/backend-go/internal/security"
 	"github.com/passtuck/backend-go/internal/sessions"
+	"github.com/passtuck/backend-go/internal/telegram"
 )
 
 var version = "dev"
@@ -78,6 +79,7 @@ func run() error {
 	}
 
 	hub := events.NewHub(db, log)
+	bot := telegram.New(db, log, telegram.Options{Token: cfg.TelegramToken, AppURL: cfg.PublicURL, SiteURL: cfg.SiteURL, SupportChat: cfg.TelegramChat, SupportMail: "support@passtuck.com"})
 	sessionService := sessions.New(db, security.NewSigner(signingKey, cfg.TokenTTL), hub, cfg.SessionIdle)
 	server := api.New(api.Deps{
 		Config:         cfg,
@@ -89,7 +91,9 @@ func run() error {
 		Breach:         breach.New(),
 		Log:            log,
 		PreloginSecret: preloginSecret,
+		Telegram:       bot,
 	})
+	go bot.Run(ctx)
 
 	go runJobs(ctx, log, func(ctx context.Context) {
 		if err := api.PurgeTrash(ctx, db); err != nil {

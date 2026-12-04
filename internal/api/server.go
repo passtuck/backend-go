@@ -18,6 +18,7 @@ import (
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/icons"
 	"github.com/passtuck/backend-go/internal/sessions"
+	"github.com/passtuck/backend-go/internal/telegram"
 )
 
 type Deps struct {
@@ -30,6 +31,7 @@ type Deps struct {
 	Breach         *breach.Proxy
 	Log            *slog.Logger
 	PreloginSecret string
+	Telegram       *telegram.Bot
 }
 
 const (
@@ -88,6 +90,7 @@ func (s *Server) routes() {
 	s.shareRoutes(r)
 	s.promoRoutes(r)
 	s.supportRoutes(r)
+	s.telegramRoutes(r)
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
