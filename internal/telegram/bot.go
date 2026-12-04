@@ -136,19 +136,69 @@ func sleep(ctx context.Context, d time.Duration) bool {
 }
 
 func (b *Bot) setup(ctx context.Context) {
-	_ = b.client.SetCommands(ctx, [][2]string{
-		{"start", "Головне меню"},
-		{"link", "Прив’язати акаунт Passtuck"},
-		{"account", "Мій акаунт"},
-		{"support", "Написати в підтримку"},
-		{"faq", "Питання й відповіді"},
-	})
+	_ = b.client.DeleteCommands(ctx)
 	_ = b.client.SetDescription(ctx,
 		"Паролі вашої команди в Telegram. Відкривайте сховище, керуйте акаунтом і пишіть у підтримку.",
 		"Passtuck — менеджер паролів для команд.\n\n🔐 Відкривайте своє сховище прямо в Telegram — паролі розшифровуються лише на вашому пристрої.\n📱 Прив’яжіть акаунт за номером телефону.\n🆘 Пишіть у підтримку — відповімо тут же.\n\nНатисніть «Почати».")
 	if b.miniApp() {
 		_ = b.client.SetMenuButton(ctx, "Сховище", b.appURL+"/")
+	} else {
+		_ = b.client.DefaultMenuButton(ctx)
 	}
+}
+
+const (
+	btnVault    = "🔐 Сховище"
+	btnAccount  = "👤 Мій акаунт"
+	btnLink     = "🔗 Прив’язати акаунт"
+	btnSupport  = "🆘 Підтримка"
+	btnFAQ      = "❓ Питання й відповіді"
+	btnPricing  = "💳 Тарифи"
+	btnDownload = "⬇️ Завантажити"
+)
+
+func (b *Bot) keyboard(linked bool) ReplyKeyboard {
+	var rows [][]KeyboardButton
+	if linked && b.miniApp() {
+		rows = append(rows, []KeyboardButton{{Text: btnVault, WebApp: &WebApp{URL: b.appURL + "/"}}})
+	}
+	if linked {
+		rows = append(rows, []KeyboardButton{{Text: btnAccount}, {Text: btnSupport}})
+	} else {
+		rows = append(rows, []KeyboardButton{{Text: btnLink}}, []KeyboardButton{{Text: btnSupport}})
+	}
+	rows = append(rows, []KeyboardButton{{Text: btnFAQ}}, []KeyboardButton{{Text: btnPricing}, {Text: btnDownload}})
+	return ReplyKeyboard{Keyboard: rows, ResizeKeyboard: true, IsPersistent: true, Placeholder: "Оберіть дію на кнопках 👇"}
+}
+
+func (b *Bot) onButton(ctx context.Context, m *Message, text string) bool {
+	chat := m.Chat.ID
+	switch text {
+	case btnAccount:
+		b.setMode(chat, modeNone)
+		b.sendAccount(ctx, chat, 0, m.From.ID)
+	case btnLink:
+		b.setMode(chat, modeNone)
+		b.askCode(ctx, chat, m.From)
+	case btnSupport:
+		b.setMode(chat, modeNone)
+		b.askSupport(ctx, chat)
+	case btnFAQ:
+		b.setMode(chat, modeNone)
+		b.sendFAQ(ctx, chat, 0)
+	case btnPricing:
+		b.setMode(chat, modeNone)
+		_, _ = b.client.Send(ctx, chat, "💳 <b>Тарифи Passtuck</b>\n\nБезкоштовний тариф без терміну дії, а платні — з однією ціною на всю команду, а не за кожного.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{b.siteButton("Переглянути тарифи", "/pricing")}}})
+	case btnDownload:
+		b.setMode(chat, modeNone)
+		_, _ = b.client.Send(ctx, chat, "⬇️ <b>Завантажити Passtuck</b>\n\nЗастосунок для Windows, macOS і Linux, розширення для Chrome і Firefox та веб-версія.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{b.siteButton("Перейти до завантаження", "/download")}}})
+	case btnVault:
+		b.setMode(chat, modeNone)
+		_, _ = b.client.Send(ctx, chat, "🔐 Сховище відкривається прямо в Telegram, щойно Passtuck отримає публічну адресу з HTTPS. Поки що відкрийте його в браузері чи застосунку.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{b.siteButton("⬇️ Завантажити застосунок", "/download")}}})
+	default:
+		return false
+	}
+	return true
 }
 
 func (b *Bot) handle(ctx context.Context, u Update) {
@@ -220,6 +270,9 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) {
 		return
 	}
 	text := strings.TrimSpace(m.Text)
+	if b.onButton(ctx, m, text) {
+		return
+	}
 	if strings.HasPrefix(text, "/") {
 		cmd, arg, _ := strings.Cut(text, " ")
 		cmd, _, _ = strings.Cut(cmd, "@")
@@ -280,7 +333,8 @@ func (b *Bot) onCallback(ctx context.Context, q *CallbackQuery) {
 		}})
 	case data == "unlink_yes":
 		_, _ = b.db.Exec(ctx, `DELETE FROM telegram_links WHERE tg_user_id = $1`, q.From.ID)
-		_ = b.client.Edit(ctx, chat, msg, "Telegram відв’язано від акаунта Passtuck.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "⬅️ Головне меню", CallbackData: "menu"}}}})
+		_ = b.client.Edit(ctx, chat, msg, "Telegram відв’язано від акаунта Passtuck.", nil)
+		b.sendMenu(ctx, chat, &q.From, "")
 	case data == "support":
 		b.askSupport(ctx, chat)
 	case data == "cancel":
@@ -394,8 +448,9 @@ func (b *Bot) menu(ctx context.Context, u *User, note string) (string, *InlineKe
 }
 
 func (b *Bot) sendMenu(ctx context.Context, chat int64, u *User, note string) {
-	text, kb := b.menu(ctx, u, note)
-	_, _ = b.client.Send(ctx, chat, text, kb)
+	text, _ := b.menu(ctx, u, note)
+	l, _ := b.linkOf(ctx, u.ID)
+	_, _ = b.client.Send(ctx, chat, text+"\n\n👇 Кнопки керування — внизу екрана.", b.keyboard(l != nil))
 }
 
 func (b *Bot) askPhone(ctx context.Context, chat int64, lead string) {
@@ -489,12 +544,12 @@ func (b *Bot) onContact(ctx context.Context, m *Message) {
 	if _, err := b.db.Exec(ctx, `UPDATE telegram_contacts SET phone = $2, phone_at = now() WHERE tg_user_id = $1`, m.From.ID, phone); err != nil {
 		b.log.Error("telegram: save phone", "error", err)
 	}
-	_, _ = b.client.Send(ctx, chat, "✅ Номер підтверджено.", RemoveKeyboard{RemoveKeyboard: true})
 	if code := b.takePending(chat); code != "" {
+		_, _ = b.client.Send(ctx, chat, "✅ Номер підтверджено.", nil)
 		b.finishLink(ctx, m.From, chat, code)
 		return
 	}
-	b.sendMenu(ctx, chat, m.From, "")
+	b.sendMenu(ctx, chat, m.From, "✅ Номер підтверджено.")
 }
 
 func maskPhone(p string) string {

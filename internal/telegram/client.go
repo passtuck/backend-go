@@ -109,13 +109,16 @@ type InlineKeyboard struct {
 }
 
 type KeyboardButton struct {
-	Text           string `json:"text"`
-	RequestContact bool   `json:"request_contact,omitempty"`
+	Text           string  `json:"text"`
+	RequestContact bool    `json:"request_contact,omitempty"`
+	WebApp         *WebApp `json:"web_app,omitempty"`
 }
 
 type ReplyKeyboard struct {
 	Keyboard        [][]KeyboardButton `json:"keyboard"`
 	ResizeKeyboard  bool               `json:"resize_keyboard"`
+	IsPersistent    bool               `json:"is_persistent,omitempty"`
+	Placeholder     string             `json:"input_field_placeholder,omitempty"`
 	OneTimeKeyboard bool               `json:"one_time_keyboard"`
 }
 
@@ -175,6 +178,14 @@ func (c *Client) SetCommands(ctx context.Context, cmds [][2]string) error {
 		list = append(list, map[string]string{"command": x[0], "description": x[1]})
 	}
 	return c.call(ctx, "setMyCommands", map[string]any{"commands": list}, nil)
+}
+
+func (c *Client) DeleteCommands(ctx context.Context) error {
+	return c.call(ctx, "deleteMyCommands", map[string]any{}, nil)
+}
+
+func (c *Client) DefaultMenuButton(ctx context.Context) error {
+	return c.call(ctx, "setChatMenuButton", map[string]any{"menu_button": map[string]any{"type": "default"}}, nil)
 }
 
 func (c *Client) SetMenuButton(ctx context.Context, text, url string) error {
