@@ -273,16 +273,16 @@ func (s *Server) consumeTOTP(ctx context.Context, userID, secret, code string, l
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	var (
-		email, policy        string
+		email, policy, pub   string
 		tfa                  bool
 		locale, theme        *string
 		avatarAt, recoveryAt *time.Time
 		backupLeft           int
 	)
 	err := s.DB.QueryRow(r.Context(), `
-		SELECT email, totp_secret IS NOT NULL, locale, theme, avatar_updated_at, totp_policy, recovery_created_at,
+		SELECT email, public_key, totp_secret IS NOT NULL, locale, theme, avatar_updated_at, totp_policy, recovery_created_at,
 		       (SELECT count(*)::int FROM totp_backup_codes c WHERE c.user_id = users.id AND c.used_at IS NULL)
-		FROM users WHERE id = $1`, me(r)).Scan(&email, &tfa, &locale, &theme, &avatarAt, &policy, &recoveryAt, &backupLeft)
+		FROM users WHERE id = $1`, me(r)).Scan(&email, &pub, &tfa, &locale, &theme, &avatarAt, &policy, &recoveryAt, &backupLeft)
 	if err == pgx.ErrNoRows {
 		return httpx.ErrUnauthorized
 	}
@@ -292,6 +292,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	return reply(w, 200, map[string]any{
 		"userId":            me(r),
 		"email":             email,
+		"publicKey":         pub,
 		"twoFactorEnabled":  tfa,
 		"locale":            locale,
 		"theme":             theme,

@@ -32,8 +32,11 @@ func TestFormats(t *testing.T) {
 	if !IsCipher("v1.aGVsbG8=.d29ybGQ=") || IsCipher("v2.a.b") || IsCipher("v1.a") {
 		t.Error("cipher format check is wrong")
 	}
-	if !IsSealed("s1.a.b.c") || IsSealed("s1.a.b") {
+	if !IsSealed("s1.a.b.c") || IsSealed("s1.a.b") || !IsSealed("s2.a.k.b.c") || IsSealed("s2.a.b.c") || IsSealed("s1.a.k.b.c") {
 		t.Error("sealed format check is wrong")
+	}
+	if !IsPublicKey("aGVsbG8=") || !IsPublicKey("h1.aGVsbG8=.d29ybGQ=") || IsPublicKey("h1.aGVsbG8=") || IsPublicKey("h2.a.b") || !IsHybridPublicKey("h1.a.b") || IsHybridPublicKey("aGVsbG8=") {
+		t.Error("public key format check is wrong")
 	}
 	if !IsUUID("0b9e7a3a-5e0f-4c4a-9a8e-1f2d3c4b5a69") || IsUUID("not-a-uuid") {
 		t.Error("uuid check is wrong")

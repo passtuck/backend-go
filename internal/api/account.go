@@ -77,6 +77,7 @@ func (s *Server) accountRoutes(r *httpx.Router) {
 	r.Handle("POST /api/sessions/revoke-others", s.track("session.revoke_others", s.revokeOtherSessions))
 	r.Handle("POST /api/auth/logout", s.track("logout", s.logout))
 	r.Handle("POST /api/2fa/backup-codes", s.track("2fa.backup_codes", s.regenerateBackupCodes), httpx.Limit(10))
+	r.Handle("PUT /api/me/keys", s.track("keys.upgrade", s.upgradeKeys), httpx.Limit(10))
 	r.Handle("PUT /api/me/recovery", s.track("recovery.set", s.setRecovery), httpx.Limit(10))
 	r.Handle("POST /api/auth/recover/start", s.track("recovery.start", s.recoverStart), httpx.Public(), httpx.Limit(5))
 	r.Handle("POST /api/auth/recover/complete", s.track("recovery.complete", s.recoverComplete), httpx.Public(), httpx.Limit(5))
@@ -84,6 +85,30 @@ func (s *Server) accountRoutes(r *httpx.Router) {
 	r.Handle("GET /api/breach/{prefix}", s.breachRange)
 	r.Handle("GET /api/orgs/{orgId}/favorites", s.listFavorites)
 	r.Handle("PUT /api/items/{id}/favorite", s.setFavorite)
+}
+
+func (s *Server) upgradeKeys(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		PublicKey           string `json:"publicKey"`
+		ProtectedPrivateKey string `json:"protectedPrivateKey"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if err := httpx.Require(httpx.IsHybridPublicKey(b.PublicKey) && httpx.IsSmallCipher(b.ProtectedPrivateKey)); err != nil {
+		return err
+	}
+	ecKey := strings.SplitN(b.PublicKey, ".", 3)[1]
+	tag, err := s.DB.Exec(r.Context(), `
+		UPDATE users SET public_key = $2, protected_private_key = $3
+		WHERE id = $1 AND public_key = $4`, me(r), b.PublicKey, b.ProtectedPrivateKey, ecKey)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return httpx.Fail(409, "keys_conflict")
+	}
+	return ok(w)
 }
 
 type sessionView struct {

@@ -8,7 +8,8 @@ import (
 var (
 	b64Re       = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
 	cipherRe    = regexp.MustCompile(`^v1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$`)
-	sealedRe    = regexp.MustCompile(`^s1\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$`)
+	sealedRe    = regexp.MustCompile(`^(s1|s2\.[A-Za-z0-9+/=]+)\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$`)
+	hybridKeyRe = regexp.MustCompile(`^h1\.[A-Za-z0-9+/]+={0,2}\.[A-Za-z0-9+/]+={0,2}$`)
 	uuidRe      = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	tokenRe     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	codeRe      = regexp.MustCompile(`^\d{6}$`)
@@ -39,8 +40,13 @@ func NormalizeEmail(s string) (string, bool) {
 	return s, emailDomain.MatchString(domain)
 }
 
-func IsB64(s string) bool         { return len(s) <= 512 && b64Re.MatchString(s) }
-func IsPublicKey(s string) bool   { return len(s) <= 1024 && b64Re.MatchString(s) }
+func IsB64(s string) bool { return len(s) <= 512 && b64Re.MatchString(s) }
+func IsPublicKey(s string) bool {
+	return (len(s) <= 1024 && b64Re.MatchString(s)) || IsHybridPublicKey(s)
+}
+func IsHybridPublicKey(s string) bool {
+	return len(s) <= 4096 && hybridKeyRe.MatchString(s)
+}
 func IsCipher(s string) bool      { return len(s) <= 20*1024*1024 && cipherRe.MatchString(s) }
 func IsSmallCipher(s string) bool { return len(s) <= 64*1024 && cipherRe.MatchString(s) }
 func IsSealed(s string) bool      { return len(s) <= 5*1024*1024 && sealedRe.MatchString(s) }
