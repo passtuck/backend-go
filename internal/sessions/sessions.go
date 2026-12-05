@@ -53,10 +53,15 @@ func (s *Service) Open(ctx context.Context, q database.Querier, r *http.Request,
 	if len(ua) > 400 {
 		ua = ua[:400]
 	}
-	if _, err := q.Exec(ctx, `
-		INSERT INTO sessions (id, user_id, kind, ip, user_agent, unlock_device, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		id, userID, kind, httpx.ClientIP(r), ua, unlockDevice, expires); err != nil {
+	tag, err := q.Exec(ctx, `
+		INSERT INTO sessions (id, user_id, kind, ip, user_agent, unlock_device, expires_at)
+		SELECT $1, $2, $3, $4, $5, $6, $7 FROM users WHERE id = $2 AND banned_at IS NULL`,
+		id, userID, kind, httpx.ClientIP(r), ua, unlockDevice, expires)
+	if err != nil {
 		return "", err
+	}
+	if tag.RowsAffected() != 1 {
+		return "", httpx.Fail(403, "banned")
 	}
 	if unlockDevice != nil {
 		if _, err := q.Exec(ctx, `UPDATE unlock_devices SET session_id = $2 WHERE id = $1`, *unlockDevice, id); err != nil {

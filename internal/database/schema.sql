@@ -394,3 +394,5 @@ CREATE TABLE IF NOT EXISTS telegram_tickets (
   PRIMARY KEY (op_chat, message_id)
 );
 DROP TABLE IF EXISTS telegram_support;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_reason text NOT NULL DEFAULT '';

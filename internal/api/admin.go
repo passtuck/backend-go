@@ -397,7 +397,7 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.DB.Query(r.Context(), `
 		SELECT u.id, u.email, u.created_at, u.totp_secret IS NOT NULL,
 		       (SELECT count(*)::int FROM org_members m WHERE m.user_id = u.id AND m.status <> 'removed'),
-		       (SELECT max(se.last_seen_at) FROM sessions se WHERE se.user_id = u.id)
+		       (SELECT max(se.last_seen_at) FROM sessions se WHERE se.user_id = u.id), u.banned_at IS NOT NULL
 		FROM users u WHERE ($1 = '' OR u.email ILIKE '%' || $1 || '%')
 		ORDER BY u.created_at DESC LIMIT 100`, search)
 	if err != nil {
@@ -409,8 +409,9 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) error {
 		var tfa bool
 		var teams int
 		var lastSeen *time.Time
-		err := row.Scan(&id, &email, &created, &tfa, &teams, &lastSeen)
-		return map[string]any{"id": id, "email": email, "createdAt": httpx.TimeOf(created), "twofa": tfa, "teams": teams, "lastSeen": lastSeen}, err
+		var banned bool
+		err := row.Scan(&id, &email, &created, &tfa, &teams, &lastSeen, &banned)
+		return map[string]any{"id": id, "email": email, "createdAt": httpx.TimeOf(created), "twofa": tfa, "teams": teams, "lastSeen": lastSeen, "banned": banned}, err
 	})
 	if err != nil {
 		return err

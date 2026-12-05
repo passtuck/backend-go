@@ -17,6 +17,7 @@ func (s *Server) supportRoutes(r *httpx.Router) {
 	r.Handle("POST /api/admin/users/{userId}/reset-unlock", s.admin(s.adminResetUnlock), httpx.Limit(20))
 	r.Handle("POST /api/admin/users/{userId}/disable-2fa", s.admin(s.adminDisable2fa), httpx.Limit(10))
 	r.Handle("GET /api/admin/orgs/{orgId}/support", s.admin(s.adminOrgSupport), httpx.Limit(60))
+	s.moderationRoutes(r)
 }
 
 type querier interface {
@@ -48,7 +49,8 @@ func (s *Server) adminUserSupport(w http.ResponseWriter, r *http.Request) error 
 		       (SELECT count(*)::int FROM totp_backup_codes c WHERE c.user_id = u.id) AS "backupTotal",
 		       u.recovery_created_at AS "recoveryAt", u.avatar_updated_at IS NOT NULL AS "avatar",
 		       (SELECT max(last_seen_at) FROM sessions se WHERE se.user_id = u.id) AS "lastSeen",
-		       (SELECT count(*)::int FROM sessions se WHERE se.user_id = u.id AND se.revoked_at IS NULL AND se.expires_at > now()) AS "activeSessions"
+		       (SELECT count(*)::int FROM sessions se WHERE se.user_id = u.id AND se.revoked_at IS NULL AND se.expires_at > now()) AS "activeSessions",
+		       u.banned_at AS "bannedAt", u.banned_reason AS "bannedReason"
 		FROM users u WHERE u.id = $1`, id)
 	if err != nil {
 		return err
