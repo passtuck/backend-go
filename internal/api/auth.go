@@ -25,7 +25,7 @@ var (
 	sixDigitsRe = regexp.MustCompile(`^\s*\d{6}\s*$`)
 )
 
-func validLocale(l *string) bool { return l == nil || *l == "uk" || *l == "en" }
+func validLocale(l *string) bool { return l == nil || *l == "uk" || *l == "en" || *l == "ru" }
 
 func (s *Server) authRoutes(r *httpx.Router) {
 	r.Handle("POST /api/auth/prelogin", s.prelogin, httpx.Public(), httpx.Limit(30))
@@ -326,7 +326,7 @@ func (s *Server) setLocale(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &b); err != nil {
 		return err
 	}
-	if err := httpx.Require(httpx.OneOf(b.Locale, "uk", "en")); err != nil {
+	if err := httpx.Require(httpx.OneOf(b.Locale, "uk", "en", "ru")); err != nil {
 		return err
 	}
 	if _, err := s.DB.Exec(r.Context(), `UPDATE users SET locale = $1 WHERE id = $2`, b.Locale, me(r)); err != nil {
