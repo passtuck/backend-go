@@ -66,7 +66,7 @@ func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(ctx, `UPDATE users SET banned_at = now(), banned_reason = $2 WHERE id = $1`, id, reason); err != nil {
 			return err
 		}
-		n, err = s.Sessions.Revoke(ctx, tx, id, sessions.RevokeOpts{Devices: true})
+		n, err = s.Sessions.Revoke(ctx, tx, id, sessions.RevokeOpts{})
 		return err
 	})
 	if err != nil {
