@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -15,6 +16,8 @@ func (s *Server) telegramRoutes(r *httpx.Router) {
 	r.Handle("GET /api/telegram", s.telegramStatus)
 	r.Handle("POST /api/telegram/link", s.track("telegram.code", s.telegramCode), httpx.Limit(10))
 	r.Handle("DELETE /api/telegram", s.track("telegram.unlink", s.telegramUnlink), httpx.Limit(10))
+	r.Handle("POST /api/auth/telegram/prelogin", s.telegramPrelogin, httpx.Public(), httpx.Limit(30))
+	r.Handle("POST /api/auth/telegram/login", s.track("login.telegram", s.telegramLogin), httpx.Public(), httpx.Limit(10))
 }
 
 func (s *Server) telegramStatus(w http.ResponseWriter, r *http.Request) error {
@@ -71,4 +74,92 @@ func (s *Server) telegramUnlink(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return ok(w)
+}
+
+type telegramUser struct {
+	id, email, salt, authHash, protectedKey, publicKey, protectedPrivateKey string
+	kdf                                                                     json.RawMessage
+	locale                                                                  *string
+}
+
+func (s *Server) telegramAccount(r *http.Request, initData string) (*telegramUser, error) {
+	tgID, err := s.Telegram.VerifyInitData(initData)
+	if err != nil {
+		return nil, httpx.Fail(401, "telegram_invalid")
+	}
+	var u telegramUser
+	err = s.DB.QueryRow(r.Context(), `
+		SELECT u.id, u.email, u.kdf_salt, u.kdf_params, u.auth_hash, u.protected_key, u.public_key, u.protected_private_key, u.locale
+		FROM telegram_links t JOIN users u ON u.id = t.user_id WHERE t.tg_user_id = $1`, tgID).
+		Scan(&u.id, &u.email, &u.salt, &u.kdf, &u.authHash, &u.protectedKey, &u.publicKey, &u.protectedPrivateKey, &u.locale)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpx.Fail(404, "telegram_not_linked")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *Server) telegramPrelogin(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		InitData string `json:"initData"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	u, err := s.telegramAccount(r, b.InitData)
+	if err != nil {
+		return err
+	}
+	return reply(w, 200, map[string]any{"email": u.email, "salt": u.salt, "kdf": u.kdf})
+}
+
+const telegramLoginNotice = "✅ Ви увійшли в Passtuck через Telegram.\n\n" +
+	"Щоб наступного разу відкривати сховище лише за PIN-кодом, у Passtuck відкрийте «Налаштування» → «Пароль і автентифікація» → «Розблокування» → «PIN-код».\n\n" +
+	"Якщо це були не ви — відв’яжіть Telegram і змініть майстер-пароль."
+
+func (s *Server) telegramLogin(w http.ResponseWriter, r *http.Request) error {
+	var b struct {
+		InitData string `json:"initData"`
+		AuthHash string `json:"authHash"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if err := httpx.Require(httpx.IsB64(b.AuthHash)); err != nil {
+		return err
+	}
+	u, err := s.telegramAccount(r, b.InitData)
+	if err != nil {
+		return err
+	}
+	if s.loginFails.Exceeded(u.email, maxLoginFails) {
+		security.BurnTime(b.AuthHash)
+		return httpx.ErrRateLimited
+	}
+	if !security.VerifySecret(b.AuthHash, u.authHash) {
+		s.loginFails.Allow(u.email, maxLoginFails)
+		return httpx.Fail(401, "invalid_credentials")
+	}
+	ctx := r.Context()
+	if _, err := s.DB.Exec(ctx, `
+		INSERT INTO user_ips (user_id, ip) VALUES ($1, $2) ON CONFLICT (user_id, ip) DO UPDATE SET seen_at = now()`,
+		u.id, httpx.ClientIP(r)); err != nil {
+		return err
+	}
+	token, err := s.Sessions.Open(ctx, s.DB, r, u.id, "telegram", nil)
+	if err != nil {
+		return err
+	}
+	s.Telegram.Notify(ctx, u.id, telegramLoginNotice)
+	return reply(w, 200, map[string]any{
+		"token":               token,
+		"userId":              u.id,
+		"email":               u.email,
+		"protectedKey":        u.protectedKey,
+		"publicKey":           u.publicKey,
+		"protectedPrivateKey": u.protectedPrivateKey,
+		"locale":              u.locale,
+	})
 }
