@@ -103,10 +103,12 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 	}
 	sl, valid := parseGumroadSale(r.PostForm, s.Config.GumroadProduct, s.Config.GumroadProdID)
 	if !valid {
+		f := r.PostForm
+		s.Log.Warn("gumroad ping ignored", "permalink", f.Get("product_permalink"), "short_product_id", f.Get("short_product_id"), "product_id", f.Get("product_id"), "recurrence", f.Get("recurrence"), "sale", f.Get("sale_id"), "variants", gumroadVariants(f), "test", f.Get("test"))
 		return ok(w)
 	}
 	ctx := r.Context()
-	var changed string
+	var changed, outcome string
 	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
 		if sl.Refunded {
 			var err error
@@ -159,14 +161,17 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		outcome = status
 		if status == "applied" {
 			changed = *orgID
 		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, errDuplicateSale) {
+		s.Log.Error("gumroad ping failed", "sale", sl.ID, "error", err)
 		return err
 	}
+	s.Log.Info("gumroad ping", "sale", sl.ID, "plan", sl.Plan, "recurrence", sl.Recurrence, "test", sl.Test, "refunded", sl.Refunded, "recurring", sl.Recurring, "duplicate", errors.Is(err, errDuplicateSale), "status", outcome, "applied_org", changed)
 	if changed != "" {
 		s.Hub.Org(changed)
 	}
@@ -174,6 +179,16 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 }
 
 var errDuplicateSale = errors.New("duplicate sale")
+
+func gumroadVariants(f url.Values) string {
+	var out []string
+	for k, v := range f {
+		if strings.HasPrefix(strings.ToLower(k), "variants[") && len(v) > 0 {
+			out = append(out, k+"="+v[0])
+		}
+	}
+	return strings.Join(out, "; ")
+}
 
 func refundSale(ctx context.Context, tx pgx.Tx, sl sale) (string, error) {
 	var id int64
