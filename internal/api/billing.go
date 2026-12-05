@@ -115,6 +115,9 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 			changed, err = refundSale(ctx, tx, sl)
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM payments WHERE provider = 'gumroad' AND sale_id = $1 AND status IN ('test', 'unmatched')`, sl.ID); err != nil {
+			return err
+		}
 		status := "unmatched"
 		var orgID *string
 		var prevPlan *string
