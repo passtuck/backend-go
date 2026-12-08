@@ -28,7 +28,7 @@ const (
 	modeNone mode = iota
 	modeSupport
 	modeCode
-	modeReply
+	modeChat
 )
 
 type Bot struct {
@@ -36,25 +36,22 @@ type Bot struct {
 	db          *database.DB
 	log         *slog.Logger
 	appURL      string
-	siteURL     string
 	supportChat int64
-	supportMail string
+	onSupport   func()
 
 	mu       sync.Mutex
 	username string
 	modes    map[int64]mode
 	pending  map[int64]string
-	replyTo  map[int64]int64
 	ops      []string
 }
 
 type Options struct {
 	Token       string
 	AppURL      string
-	SiteURL     string
 	SupportChat int64
-	SupportMail string
 	Operators   []string
+	OnSupport   func()
 }
 
 func New(db *database.DB, log *slog.Logger, o Options) *Bot {
@@ -66,12 +63,10 @@ func New(db *database.DB, log *slog.Logger, o Options) *Bot {
 		db:          db,
 		log:         log,
 		appURL:      strings.TrimRight(o.AppURL, "/"),
-		siteURL:     strings.TrimRight(o.SiteURL, "/"),
 		supportChat: o.SupportChat,
-		supportMail: o.SupportMail,
+		onSupport:   o.OnSupport,
 		modes:       map[int64]mode{},
 		pending:     map[int64]string{},
-		replyTo:     map[int64]int64{},
 		ops:         o.Operators,
 	}
 }
@@ -148,13 +143,10 @@ func (b *Bot) setup(ctx context.Context) {
 }
 
 const (
-	btnVault    = "🔐 Сховище"
-	btnAccount  = "👤 Мій акаунт"
-	btnLink     = "🔗 Прив’язати акаунт"
-	btnSupport  = "🆘 Підтримка"
-	btnFAQ      = "❓ Питання й відповіді"
-	btnPricing  = "💳 Тарифи"
-	btnDownload = "⬇️ Завантажити"
+	btnVault   = "🔐 Сховище"
+	btnAccount = "👤 Мій акаунт"
+	btnLink    = "🔗 Прив’язати акаунт"
+	btnSupport = "🆘 Підтримка"
 )
 
 func (b *Bot) keyboard(linked bool) ReplyKeyboard {
@@ -167,7 +159,6 @@ func (b *Bot) keyboard(linked bool) ReplyKeyboard {
 	} else {
 		rows = append(rows, []KeyboardButton{{Text: btnLink}}, []KeyboardButton{{Text: btnSupport}})
 	}
-	rows = append(rows, []KeyboardButton{{Text: btnFAQ}}, []KeyboardButton{{Text: btnPricing}, {Text: btnDownload}})
 	return ReplyKeyboard{Keyboard: rows, ResizeKeyboard: true, IsPersistent: true, Placeholder: "Оберіть дію на кнопках 👇"}
 }
 
@@ -183,18 +174,9 @@ func (b *Bot) onButton(ctx context.Context, m *Message, text string) bool {
 	case btnSupport:
 		b.setMode(chat, modeNone)
 		b.askSupport(ctx, chat)
-	case btnFAQ:
-		b.setMode(chat, modeNone)
-		b.sendFAQ(ctx, chat, 0)
-	case btnPricing:
-		b.setMode(chat, modeNone)
-		_, _ = b.client.Send(ctx, chat, "💳 <b>Тарифи Passtuck</b>\n\nБезкоштовний тариф без терміну дії, а платні — з однією ціною на всю команду, а не за кожного.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{b.siteButton("Переглянути тарифи", "/pricing")}}})
-	case btnDownload:
-		b.setMode(chat, modeNone)
-		_, _ = b.client.Send(ctx, chat, "⬇️ <b>Завантажити Passtuck</b>\n\nЗастосунок для Windows, macOS і Linux, розширення для Chrome і Firefox та веб-версія.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{b.siteButton("Перейти до завантаження", "/download")}}})
 	case btnVault:
 		b.setMode(chat, modeNone)
-		_, _ = b.client.Send(ctx, chat, "🔐 Сховище відкривається прямо в Telegram, щойно Passtuck отримає публічну адресу з HTTPS. Поки що відкрийте його в браузері чи застосунку.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{b.siteButton("⬇️ Завантажити застосунок", "/download")}}})
+		_, _ = b.client.Send(ctx, chat, "🔐 Сховище відкривається прямо в Telegram, щойно Passtuck отримає публічну адресу з HTTPS. Поки що відкрийте його в браузері чи застосунку.", nil)
 	default:
 		return false
 	}
@@ -252,10 +234,6 @@ func (b *Bot) takePending(chat int64) string {
 }
 
 func (b *Bot) onMessage(ctx context.Context, m *Message) {
-	if b.supportChat != 0 && m.Chat.ID == b.supportChat {
-		b.relayAnswer(ctx, m)
-		return
-	}
 	if m.Chat.Type != "private" || m.From == nil || m.From.IsBot {
 		return
 	}
@@ -264,9 +242,6 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) {
 
 	if m.Contact != nil {
 		b.onContact(ctx, m)
-		return
-	}
-	if !strings.HasPrefix(m.Text, "/") && (m.ReplyToMessage != nil || b.getMode(chat) == modeReply) && b.isOperator(ctx, chat) && b.operatorReply(ctx, m) {
 		return
 	}
 	text := strings.TrimSpace(m.Text)
@@ -290,19 +265,21 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) {
 			b.sendAccount(ctx, chat, 0, m.From.ID)
 		case "/support":
 			b.askSupport(ctx, chat)
-		case "/faq":
-			b.sendFAQ(ctx, chat, 0)
 		default:
 			b.sendMenu(ctx, chat, m.From, "")
 		}
 		return
 	}
 	switch b.getMode(chat) {
-	case modeSupport:
+	case modeSupport, modeChat:
 		b.forwardSupport(ctx, m)
 	case modeCode:
 		b.startLink(ctx, m.From, chat, text)
 	default:
+		if b.recentChat(ctx, chat) {
+			b.forwardSupport(ctx, m)
+			return
+		}
 		b.sendMenu(ctx, chat, m.From, "Оберіть дію на кнопках нижче 👇")
 	}
 }
@@ -342,18 +319,6 @@ func (b *Bot) onCallback(ctx context.Context, q *CallbackQuery) {
 		b.setPending(chat, "")
 		text, kb := b.menu(ctx, &q.From, "Скасовано.")
 		_ = b.client.Edit(ctx, chat, msg, text, kb)
-	case data == "faq":
-		b.sendFAQ(ctx, chat, msg)
-	case strings.HasPrefix(data, "reply:"):
-		var userChat int64
-		if _, err := fmt.Sscanf(strings.TrimPrefix(data, "reply:"), "%d", &userChat); err != nil || !b.isOperator(ctx, chat) {
-			return
-		}
-		b.setReplyTarget(chat, userChat)
-		b.setMode(chat, modeReply)
-		_, _ = b.client.Send(ctx, chat, "✍️ Напишіть відповідь одним повідомленням — можна з фото. Її надішлемо користувачу від імені підтримки.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
-	case strings.HasPrefix(data, "faq:"):
-		b.sendAnswer(ctx, chat, msg, strings.TrimPrefix(data, "faq:"))
 	}
 }
 
@@ -409,10 +374,6 @@ func (b *Bot) openButton() []InlineButton {
 	return nil
 }
 
-func (b *Bot) siteButton(text, path string) InlineButton {
-	return InlineButton{Text: text, URL: b.siteURL + path}
-}
-
 func (b *Bot) menu(ctx context.Context, u *User, note string) (string, *InlineKeyboard) {
 	l, _ := b.linkOf(ctx, u.ID)
 	var sb strings.Builder
@@ -424,7 +385,7 @@ func (b *Bot) menu(ctx context.Context, u *User, note string) (string, *InlineKe
 	if l != nil {
 		sb.WriteString(fmt.Sprintf("Акаунт: <b>%s</b>\n", html.EscapeString(l.email)))
 		if b.isOperator(ctx, u.ID) {
-			sb.WriteString("🎧 Ви — оператор підтримки: звернення користувачів приходять сюди.\n")
+			sb.WriteString("🎧 Ви — оператор підтримки: сповіщення про звернення приходять сюди, відповідати — у Passtuck Root.\n")
 		}
 		if b.miniApp() {
 			sb.WriteString("Відкрийте сховище — паролі розшифруються лише на вашому пристрої.")
@@ -440,10 +401,6 @@ func (b *Bot) menu(ctx context.Context, u *User, note string) (string, *InlineKe
 		rows = append(rows, []InlineButton{{Text: "🔗 Прив’язати акаунт", CallbackData: "link"}})
 		rows = append(rows, []InlineButton{{Text: "🆘 Підтримка", CallbackData: "support"}})
 	}
-	rows = append(rows,
-		[]InlineButton{{Text: "❓ Питання й відповіді", CallbackData: "faq"}},
-		[]InlineButton{b.siteButton("💳 Тарифи", "/pricing"), b.siteButton("⬇️ Завантажити", "/download")},
-	)
 	return sb.String(), &InlineKeyboard{InlineKeyboard: rows}
 }
 
@@ -638,161 +595,72 @@ func (b *Bot) supportTargets(ctx context.Context, from int64) []int64 {
 }
 
 func (b *Bot) askSupport(ctx context.Context, chat int64) {
-	if len(b.supportTargets(ctx, chat)) == 0 {
-		_, _ = b.client.Send(ctx, chat, fmt.Sprintf("🆘 <b>Підтримка</b>\n\nНапишіть нам на %s — відповімо якнайшвидше.", html.EscapeString(b.supportMail)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-			{b.siteButton("❓ Питання й відповіді", "/faq")},
-			{{Text: "⬅️ Головне меню", CallbackData: "menu"}},
-		}})
-		return
-	}
 	b.setMode(chat, modeSupport)
-	_, _ = b.client.Send(ctx, chat, "🆘 <b>Підтримка</b>\n\nОпишіть питання одним повідомленням — можна з фото чи скриншотом. Ми відповімо тут же, у цьому чаті.\n\n⚠️ Ніколи не надсилайте паролі чи майстер-пароль — підтримка їх не потребує.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
+	_, _ = b.client.Send(ctx, chat, "🆘 <b>Підтримка</b>\n\nНапишіть одним повідомленням ваше звернення — і ми вам допоможемо. Відповідь прийде сюди, у цей чат.\n\n⚠️ Ніколи не надсилайте паролі чи майстер-пароль — підтримка їх не потребує.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
 }
 
-func (b *Bot) saveTicket(ctx context.Context, opChat, messageID, userChat int64) {
-	if messageID == 0 {
-		return
+func (b *Bot) recentChat(ctx context.Context, chat int64) bool {
+	var ok bool
+	_ = b.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM telegram_messages WHERE chat_id = $1 AND at > now() - interval '24 hours')`, chat).Scan(&ok)
+	return ok
+}
+
+func messageBody(m *Message) string {
+	text := strings.TrimSpace(m.Text)
+	if text == "" {
+		text = strings.TrimSpace(m.Caption)
 	}
-	_, _ = b.db.Exec(ctx, `
-		INSERT INTO telegram_tickets (op_chat, message_id, user_chat) VALUES ($1, $2, $3)
-		ON CONFLICT (op_chat, message_id) DO UPDATE SET user_chat = EXCLUDED.user_chat`, opChat, messageID, userChat)
+	if m.Text == "" {
+		text = strings.TrimSpace("📎 вкладення (див. у Telegram) " + text)
+	}
+	if r := []rune(text); len(r) > 4000 {
+		text = string(r[:4000])
+	}
+	return text
 }
 
 func (b *Bot) forwardSupport(ctx context.Context, m *Message) {
 	chat := m.Chat.ID
-	b.setMode(chat, modeNone)
+	first := b.getMode(chat) == modeSupport
+	b.setMode(chat, modeChat)
+	body := messageBody(m)
+	if _, err := b.db.Exec(ctx, `INSERT INTO telegram_messages (chat_id, body) VALUES ($1, $2)`, chat, body); err != nil {
+		b.log.Error("telegram: save support message", "error", err)
+		_, _ = b.client.Send(ctx, chat, "Не вдалося надіслати звернення. Спробуйте ще раз за хвилину.", nil)
+		return
+	}
+	if b.onSupport != nil {
+		b.onSupport()
+	}
+	if !first {
+		return
+	}
 	who := html.EscapeString(strings.TrimSpace(m.From.FirstName + " " + m.From.LastName))
 	if m.From.Username != "" {
 		who += " (@" + html.EscapeString(m.From.Username) + ")"
 	}
-	header := fmt.Sprintf("🆘 <b>Звернення</b> від %s\nTelegram ID: <code>%d</code>", who, m.From.ID)
-	if l, _ := b.linkOf(ctx, m.From.ID); l != nil {
-		header += "\nАкаунт: " + html.EscapeString(l.email)
-		if l.phone != "" {
-			header += "\nТелефон: " + html.EscapeString(l.phone)
-		}
-	} else if p := b.phoneOf(ctx, m.From.ID); p != "" {
-		header += "\nТелефон: " + html.EscapeString(p)
-	}
-	header += "\n\nНатисніть «Відповісти» або зробіть reply на повідомлення."
-	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "✍️ Відповісти", CallbackData: fmt.Sprintf("reply:%d", chat)}}}}
-	delivered := 0
+	note := fmt.Sprintf("🆘 <b>Нове звернення</b> від %s\n\n%s\n\nВідповісти — у Passtuck Root → «Чат».", who, html.EscapeString(body))
 	for _, target := range b.supportTargets(ctx, chat) {
-		h, err := b.client.Send(ctx, target, header, kb)
-		if err != nil {
-			b.log.Warn("telegram: support header", "error", err)
-			continue
-		}
-		b.saveTicket(ctx, target, h.MessageID, chat)
-		copied, err := b.client.Copy(ctx, target, chat, m.MessageID, h.MessageID)
-		if err != nil {
-			b.log.Warn("telegram: support message", "error", err)
-			continue
-		}
-		b.saveTicket(ctx, target, copied, chat)
-		delivered++
+		_, _ = b.client.Send(ctx, target, note, nil)
 	}
-	if delivered == 0 {
-		_, _ = b.client.Send(ctx, chat, fmt.Sprintf("Не вдалося надіслати звернення. Напишіть нам на %s.", html.EscapeString(b.supportMail)), nil)
-		return
-	}
-	_, _ = b.client.Send(ctx, chat, "✅ Отримали! Відповімо тут, у цьому чаті.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "⬅️ Головне меню", CallbackData: "menu"}}}})
+	_, _ = b.client.Send(ctx, chat, "✅ Отримали! Відповімо тут, у цьому чаті. Можете дописати деталі — ми все побачимо.", nil)
 }
 
-func (b *Bot) ticketOf(ctx context.Context, opChat, messageID int64) int64 {
-	var userChat int64
-	_ = b.db.QueryRow(ctx, `SELECT user_chat FROM telegram_tickets WHERE op_chat = $1 AND message_id = $2`, opChat, messageID).Scan(&userChat)
-	return userChat
-}
-
-func (b *Bot) deliverAnswer(ctx context.Context, m *Message, userChat int64) bool {
-	if _, err := b.client.Send(ctx, userChat, "💬 <b>Відповідь підтримки Passtuck:</b>", nil); err != nil {
-		b.log.Warn("telegram: relay header", "error", err)
-		return false
+func (b *Bot) Reply(ctx context.Context, chat int64, author, text string) error {
+	if b == nil {
+		return errors.New("telegram bot disabled")
 	}
-	if _, err := b.client.Copy(ctx, userChat, m.Chat.ID, m.MessageID, 0); err != nil {
-		b.log.Warn("telegram: relay answer", "error", err)
-		return false
+	if _, err := b.client.Send(ctx, chat, "💬 <b>Підтримка Passtuck:</b>\n\n"+html.EscapeString(text), nil); err != nil {
+		return err
 	}
-	_, _ = b.client.Send(ctx, userChat, "Залишилися питання?", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "🆘 Написати ще", CallbackData: "support"}, {Text: "⬅️ Меню", CallbackData: "menu"}}}})
-	return true
-}
-
-func (b *Bot) relayAnswer(ctx context.Context, m *Message) {
-	if m.ReplyToMessage == nil || m.From == nil || m.From.IsBot {
-		return
+	b.setMode(chat, modeChat)
+	if _, err := b.db.Exec(ctx, `INSERT INTO telegram_messages (chat_id, from_support, author, body) VALUES ($1, true, $2, $3)`, chat, author, text); err != nil {
+		return err
 	}
-	if userChat := b.ticketOf(ctx, m.Chat.ID, m.ReplyToMessage.MessageID); userChat != 0 {
-		b.deliverAnswer(ctx, m, userChat)
+	if b.onSupport != nil {
+		b.onSupport()
 	}
-}
-
-func (b *Bot) operatorReply(ctx context.Context, m *Message) bool {
-	chat := m.Chat.ID
-	var userChat int64
-	if m.ReplyToMessage != nil {
-		userChat = b.ticketOf(ctx, chat, m.ReplyToMessage.MessageID)
-	}
-	if userChat == 0 && b.getMode(chat) == modeReply {
-		userChat = b.replyTarget(chat)
-	}
-	if userChat == 0 {
-		return false
-	}
-	b.setMode(chat, modeNone)
-	if b.deliverAnswer(ctx, m, userChat) {
-		_, _ = b.client.Send(ctx, chat, "✅ Відповідь надіслано.", nil)
-	} else {
-		_, _ = b.client.Send(ctx, chat, "Не вдалося надіслати відповідь: можливо, користувач зупинив бота.", nil)
-	}
-	return true
-}
-
-func (b *Bot) setReplyTarget(chat, userChat int64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.replyTo[chat] = userChat
-}
-
-func (b *Bot) replyTarget(chat int64) int64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.replyTo[chat]
-}
-
-var faq = []struct{ q, a string }{
-	{"Чи бачить бот мої паролі?", "Ні. Бот лише відкриває ваше сховище. Паролі розшифровуються на вашому пристрої майстер-паролем — ні бот, ні сервер Passtuck, ні Telegram їх не бачать."},
-	{"Навіщо номер телефону?", "Щоб переконатися, що Telegram прив’язує саме власник акаунта, і щоб підтримка швидше вас знайшла. Telegram надсилає лише номер вашого власного акаунта."},
-	{"Як прив’язати акаунт?", "У Passtuck відкрийте «Налаштування» → «Telegram» і натисніть «Підключити Telegram». Або надішліть боту код, який там показано, і підтвердіть номер телефону."},
-	{"Як відв’язати Telegram?", "У боті: «Мій акаунт» → «Відв’язати Telegram». Або в Passtuck: «Налаштування» → «Telegram» → «Відв’язати»."},
-	{"Що робити, якщо забув майстер-пароль?", "Відновити доступ можна лише ключем відновлення, який видають під час реєстрації. Скидання через бот чи email немає — ми не маємо доступу до ваших даних."},
-	{"Чи безпечно відкривати сховище в Telegram?", "Так. Це той самий Passtuck: дані шифруються AES-256-GCM на вашому пристрої, обмін ключами в команді — постквантовий ML-KEM-768. Після бездіяльності сховище блокується саме."},
-}
-
-func (b *Bot) sendFAQ(ctx context.Context, chat, msg int64) {
-	rows := make([][]InlineButton, 0, len(faq)+2)
-	for i, f := range faq {
-		rows = append(rows, []InlineButton{{Text: f.q, CallbackData: fmt.Sprintf("faq:%d", i)}})
-	}
-	rows = append(rows, []InlineButton{b.siteButton("📚 Усі 150+ відповідей", "/faq")}, []InlineButton{{Text: "⬅️ Головне меню", CallbackData: "menu"}})
-	kb := &InlineKeyboard{InlineKeyboard: rows}
-	text := "❓ <b>Питання й відповіді</b>\n\nОберіть питання:"
-	if msg != 0 {
-		_ = b.client.Edit(ctx, chat, msg, text, kb)
-		return
-	}
-	_, _ = b.client.Send(ctx, chat, text, kb)
-}
-
-func (b *Bot) sendAnswer(ctx context.Context, chat, msg int64, idx string) {
-	var i int
-	if _, err := fmt.Sscanf(idx, "%d", &i); err != nil || i < 0 || i >= len(faq) {
-		return
-	}
-	f := faq[i]
-	_ = b.client.Edit(ctx, chat, msg, fmt.Sprintf("❓ <b>%s</b>\n\n%s", html.EscapeString(f.q), html.EscapeString(f.a)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{{Text: "⬅️ До питань", CallbackData: "faq"}, {Text: "🆘 Підтримка", CallbackData: "support"}},
-	}})
+	return nil
 }
 
 func NewCode() string {

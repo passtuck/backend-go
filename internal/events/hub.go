@@ -15,6 +15,8 @@ type Event struct {
 	OrgID string `json:"orgId,omitempty"`
 }
 
+const SupportChannel = "root:support"
+
 type listener chan Event
 
 type Hub struct {

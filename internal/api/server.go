@@ -86,6 +86,7 @@ func (s *Server) routes() {
 	s.profileRoutes(r)
 	s.adminRoutes(r)
 	s.rootRoutes(r)
+	s.chatRoutes(r)
 	s.billingRoutes(r)
 	s.shareRoutes(r)
 	s.promoRoutes(r)
@@ -99,6 +100,10 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) error {
+	return s.stream(w, r, httpx.UserID(r))
+}
+
+func (s *Server) stream(w http.ResponseWriter, r *http.Request, channel string) error {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		return fmt.Errorf("streaming unsupported")
@@ -112,7 +117,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) error {
 	_, _ = fmt.Fprint(w, ": ok\n\n")
 	flusher.Flush()
 
-	ch, unsubscribe := s.Hub.Subscribe(httpx.UserID(r))
+	ch, unsubscribe := s.Hub.Subscribe(channel)
 	defer unsubscribe()
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()

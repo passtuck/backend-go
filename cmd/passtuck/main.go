@@ -79,7 +79,7 @@ func run() error {
 	}
 
 	hub := events.NewHub(db, log)
-	bot := telegram.New(db, log, telegram.Options{Token: cfg.TelegramToken, AppURL: cfg.PublicURL, SiteURL: cfg.SiteURL, SupportChat: cfg.TelegramChat, SupportMail: "support@passtuck.com", Operators: cfg.RootOwners})
+	bot := telegram.New(db, log, telegram.Options{Token: cfg.TelegramToken, AppURL: cfg.PublicURL, SupportChat: cfg.TelegramChat, Operators: cfg.RootOwners, OnSupport: func() { hub.User(events.SupportChannel, "support") }})
 	sessionService := sessions.New(db, security.NewSigner(signingKey, cfg.TokenTTL), hub, cfg.SessionIdle)
 	server := api.New(api.Deps{
 		Config:         cfg,

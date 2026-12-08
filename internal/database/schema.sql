@@ -386,13 +386,17 @@ CREATE TABLE IF NOT EXISTS telegram_support (
   chat_id            bigint NOT NULL,
   at                 timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS telegram_tickets (
-  op_chat     bigint NOT NULL,
-  message_id  bigint NOT NULL,
-  user_chat   bigint NOT NULL,
-  at          timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (op_chat, message_id)
-);
 DROP TABLE IF EXISTS telegram_support;
+DROP TABLE IF EXISTS telegram_tickets;
+CREATE TABLE IF NOT EXISTS telegram_messages (
+  id            bigserial PRIMARY KEY,
+  chat_id       bigint NOT NULL,
+  from_support  boolean NOT NULL DEFAULT false,
+  author        text NOT NULL DEFAULT '',
+  body          text NOT NULL,
+  at            timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS telegram_messages_chat ON telegram_messages (chat_id, id);
+ALTER TABLE telegram_contacts ADD COLUMN IF NOT EXISTS support_read_id bigint NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_reason text NOT NULL DEFAULT '';
