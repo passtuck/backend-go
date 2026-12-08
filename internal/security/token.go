@@ -26,8 +26,12 @@ type Claims struct {
 }
 
 func (s *Signer) Sign(userID, sessionID string) (string, time.Time, error) {
+	return s.SignFor(userID, sessionID, s.ttl)
+}
+
+func (s *Signer) SignFor(userID, sessionID string, ttl time.Duration) (string, time.Time, error) {
 	now := time.Now()
-	exp := now.Add(s.ttl).Truncate(time.Second)
+	exp := now.Add(ttl).Truncate(time.Second)
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"sid": sessionID,
 		"sub": userID,

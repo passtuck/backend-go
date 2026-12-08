@@ -18,6 +18,10 @@ import (
 
 const touchInterval = time.Minute
 
+const ExtensionKind = "extension"
+
+const extensionTTL = 365 * 24 * time.Hour
+
 type Service struct {
 	db      *database.DB
 	signer  *security.Signer
@@ -46,6 +50,9 @@ func NewUUID() string {
 func (s *Service) Open(ctx context.Context, q database.Querier, r *http.Request, userID, kind string, unlockDevice *string) (string, error) {
 	id := NewUUID()
 	token, expires, err := s.signer.Sign(userID, id)
+	if kind == ExtensionKind {
+		token, expires, err = s.signer.SignFor(userID, id, extensionTTL)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -102,7 +109,7 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (string, st
 		tag, err := s.db.Exec(ctx, `
 			UPDATE sessions SET last_seen_at = now(), ip = $3
 			WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()
-			  AND last_seen_at > now() - make_interval(secs => $4)`,
+			  AND (kind = 'extension' OR last_seen_at > now() - make_interval(secs => $4))`,
 			claims.SessionID, claims.UserID, httpx.ClientIP(r), s.idle.Seconds())
 		if err != nil {
 			return "", "", err

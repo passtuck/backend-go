@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/passtuck/backend-go/internal/httpx"
+	"github.com/passtuck/backend-go/internal/sessions"
 )
 
 func (s *Server) extensionRoutes(r *httpx.Router) {
@@ -25,7 +26,7 @@ func (s *Server) createExtensionSession(w http.ResponseWriter, r *http.Request) 
 		Scan(&u.email, &u.salt, &u.kdf, &u.protectedKey, &u.publicKey, &u.protectedPrivateKey, &u.locale); err != nil {
 		return err
 	}
-	token, err := s.Sessions.Open(ctx, s.DB, r, me(r), "extension", nil)
+	token, err := s.Sessions.Open(ctx, s.DB, r, me(r), sessions.ExtensionKind, nil)
 	if err != nil {
 		return err
 	}
