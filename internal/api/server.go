@@ -73,7 +73,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) routes() {
 	r := s.router
 	r.Handle("GET /api/health", s.health, httpx.Public())
-	r.Handle("GET /api/events", s.events, httpx.Limit(60))
+	r.Handle("GET /api/events", s.events, httpx.Limit(60), httpx.Banned())
 	r.Handle("GET /api/icon/{domain}", s.icon)
 	s.authRoutes(r)
 	s.accountRoutes(r)

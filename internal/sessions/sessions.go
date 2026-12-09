@@ -111,6 +111,19 @@ func (s *Service) OpenBan(ctx context.Context, q database.Querier, r *http.Reque
 	return token, nil
 }
 
+func (s *Service) ForgetUser(ctx context.Context, userID string) error {
+	rows, err := s.db.Query(ctx, `SELECT id::text FROM sessions WHERE user_id = $1 AND revoked_at IS NULL`, userID)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	s.forget(ids...)
+	return nil
+}
+
 func (s *Service) Scope(sessionID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

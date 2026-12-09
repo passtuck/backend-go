@@ -272,7 +272,11 @@ func (s *Server) adminBanBackup(w http.ResponseWriter, r *http.Request) error {
 	if tag.RowsAffected() == 0 {
 		return httpx.Fail(404, "not_banned")
 	}
+	if err := s.Sessions.ForgetUser(r.Context(), id); err != nil {
+		return err
+	}
 	s.recordEvent(context.WithoutCancel(r.Context()), r, id, email, "", "support.ban_backup", "ok", map[string]any{"by": admin, "backup": body.AllowBackup})
+	s.Hub.User(id, "ban")
 	return ok(w)
 }
 
@@ -306,6 +310,7 @@ func (s *Server) adminBanReply(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.Hub.User(events.SupportChannel, "support")
+	s.Hub.User(id, "ban")
 	return ok(w)
 }
 
@@ -377,5 +382,6 @@ func (s *Server) closeBan(w http.ResponseWriter, r *http.Request, decision, note
 	}
 	s.recordEvent(context.WithoutCancel(ctx), r, id, email, "", kind, "ok", map[string]any{"by": admin, "note": note})
 	s.Hub.User(events.SupportChannel, "support")
+	s.Hub.User(id, "ban")
 	return ok(w)
 }
