@@ -319,6 +319,30 @@ func roleInOrg(ctx context.Context, q database.Querier, orgID, roleID string) er
 	return nil
 }
 
+func withinPerms(m *access.Membership, perms []string) error {
+	if m.Member.Owner {
+		return nil
+	}
+	for _, p := range perms {
+		if !m.Member.Can(p) {
+			return httpx.Fail(403, "role_above_yours")
+		}
+	}
+	return nil
+}
+
+func grantableRole(ctx context.Context, q database.Querier, m *access.Membership, roleID string) error {
+	var perms []string
+	err := q.QueryRow(ctx, `SELECT perms FROM org_roles WHERE id = $1 AND org_id = $2`, roleID, m.OrgID).Scan(&perms)
+	if err == pgx.ErrNoRows {
+		return httpx.Fail(400, "invalid_role")
+	}
+	if err != nil {
+		return err
+	}
+	return withinPerms(m, perms)
+}
+
 func (s *Server) lookupUser(w http.ResponseWriter, r *http.Request) error {
 	orgID, err := pathID(r, "orgId")
 	if err != nil {
@@ -374,11 +398,12 @@ func (s *Server) addMember(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if _, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "members.add"}); err != nil {
+	m, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "members.add"})
+	if err != nil {
 		return err
 	}
 	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if err := roleInOrg(ctx, tx, orgID, b.RoleID); err != nil {
+		if err := grantableRole(ctx, tx, m, b.RoleID); err != nil {
 			return err
 		}
 		var status string
@@ -587,8 +612,16 @@ func (s *Server) setMemberRole(w http.ResponseWriter, r *http.Request) error {
 		if (b.Owner != nil || targetRole == "owner") && !m.Member.Owner {
 			return httpx.ErrForbidden
 		}
+		if !m.Member.Owner && userID == me(r) {
+			return httpx.Fail(403, "own_role")
+		}
+		if !m.Member.Owner && targetRoleID != nil {
+			if err := grantableRole(ctx, tx, m, *targetRoleID); err != nil {
+				return err
+			}
+		}
 		if b.RoleID != nil {
-			if err := roleInOrg(ctx, tx, orgID, *b.RoleID); err != nil {
+			if err := grantableRole(ctx, tx, m, *b.RoleID); err != nil {
 				return err
 			}
 		}
@@ -827,7 +860,11 @@ func (s *Server) createRole(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if _, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "roles.manage"}); err != nil {
+	m, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "roles.manage"})
+	if err != nil {
+		return err
+	}
+	if err := withinPerms(m, b.Perms); err != nil {
 		return err
 	}
 	var id string
@@ -866,7 +903,14 @@ func (s *Server) updateRole(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if _, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "roles.manage"}); err != nil {
+	m, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "roles.manage"})
+	if err != nil {
+		return err
+	}
+	if !m.Member.Owner && m.RoleID != nil && *m.RoleID == roleID {
+		return httpx.Fail(403, "own_role")
+	}
+	if err := withinPerms(m, b.Perms); err != nil {
 		return err
 	}
 	details := map[string]any{"roleId": roleID}
@@ -877,7 +921,7 @@ func (s *Server) updateRole(w http.ResponseWriter, r *http.Request) error {
 		details["perms"] = b.Perms
 	}
 	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if err := roleInOrg(ctx, tx, orgID, roleID); err != nil {
+		if err := grantableRole(ctx, tx, m, roleID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -911,11 +955,12 @@ func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if _, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "roles.manage"}); err != nil {
+	m, err := s.Guard.Org(ctx, orgID, me(r), access.OrgOpts{Perm: "roles.manage"})
+	if err != nil {
 		return err
 	}
 	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if err := roleInOrg(ctx, tx, orgID, roleID); err != nil {
+		if err := grantableRole(ctx, tx, m, roleID); err != nil {
 			return err
 		}
 		var inUse bool

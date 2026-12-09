@@ -179,6 +179,17 @@ func (s *Server) unlockDevice(w http.ResponseWriter, r *http.Request) error {
 		}
 		return httpx.Fail(401, "unlock_revoked")
 	}
+	if d.method == "pin" || d.method == "totp" {
+		var reserved int
+		err := s.DB.QueryRow(ctx, `UPDATE unlock_devices SET failures = failures + 1 WHERE id = $1 AND failures < $2 RETURNING failures`, id, maxUnlockFailures).Scan(&reserved)
+		if err == pgx.ErrNoRows {
+			return revoke()
+		}
+		if err != nil {
+			return err
+		}
+		d.failures = reserved - 1
+	}
 	var (
 		valid bool
 		step  *int64
@@ -234,9 +245,6 @@ func (s *Server) unlockDevice(w http.ResponseWriter, r *http.Request) error {
 		}
 		if d.failures+1 >= maxUnlockFailures {
 			return revoke()
-		}
-		if _, err := s.DB.Exec(ctx, `UPDATE unlock_devices SET failures = $2 WHERE id = $1`, id, d.failures+1); err != nil {
-			return err
 		}
 		if d.method == "pin" {
 			return httpx.Fail(401, "invalid_pin")

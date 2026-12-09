@@ -218,23 +218,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		s.loginFails.Allow(email, maxLoginFails)
 		return httpx.Fail(401, "invalid_credentials")
 	}
-	if u.totpSecret != nil {
-		code := str(b.TOTP)
-		trusted := u.policy == "new_ip" && u.knownIP && code == ""
-		if !trusted {
-			if code == "" {
-				return httpx.Fail(401, "totp_required")
-			}
-			if sixDigitsRe.MatchString(code) {
-				if err := s.consumeTOTP(ctx, u.id, *u.totpSecret, code, u.lastStep); err != nil {
-					return err
-				}
-			} else if used, err := useBackupCode(ctx, s.DB, u.id, code); err != nil {
-				return err
-			} else if !used {
-				return httpx.Fail(401, "invalid_totp")
-			}
-		}
+	if err := s.secondFactor(ctx, email, u.id, u.totpSecret, u.lastStep, u.policy, u.knownIP, str(b.TOTP)); err != nil {
+		return err
 	}
 	if _, err := s.DB.Exec(ctx, `
 		INSERT INTO user_ips (user_id, ip) VALUES ($1, $2) ON CONFLICT (user_id, ip) DO UPDATE SET seen_at = now()`,
@@ -253,6 +238,27 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		"protectedPrivateKey": u.protectedPrivateKey,
 		"locale":              u.locale,
 	})
+}
+
+func (s *Server) secondFactor(ctx context.Context, email, userID string, secret *string, lastStep *int64, policy string, knownIP bool, code string) error {
+	if secret == nil || (policy == "new_ip" && knownIP && code == "") {
+		return nil
+	}
+	if code == "" {
+		return httpx.Fail(401, "totp_required")
+	}
+	var err error
+	if sixDigitsRe.MatchString(code) {
+		err = s.consumeTOTP(ctx, userID, *secret, code, lastStep)
+	} else if used, uerr := useBackupCode(ctx, s.DB, userID, code); uerr != nil {
+		return uerr
+	} else if !used {
+		err = httpx.Fail(401, "invalid_totp")
+	}
+	if e, ok := httpx.AsError(err); ok && e.Status == 401 {
+		s.loginFails.Allow(email, maxLoginFails)
+	}
+	return err
 }
 
 func (s *Server) consumeTOTP(ctx context.Context, userID, secret, code string, lastStep *int64) error {
@@ -374,14 +380,18 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	kdf, _ := json.Marshal(b.KDF)
-	if _, err := s.DB.Exec(ctx, `UPDATE users SET kdf_salt = $1, kdf_params = $2, auth_hash = $3, protected_key = $4 WHERE id = $5`,
-		b.Salt, kdf, stored, b.ProtectedKey, me(r)); err != nil {
+	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE users SET kdf_salt = $1, kdf_params = $2, auth_hash = $3, protected_key = $4 WHERE id = $5`,
+			b.Salt, kdf, stored, b.ProtectedKey, me(r)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM unlock_devices WHERE user_id = $1`, me(r)); err != nil {
+			return err
+		}
+		_, err := s.Sessions.Revoke(ctx, tx, me(r), sessions.RevokeOpts{Except: httpx.SessionID(r)})
 		return err
-	}
-	if _, err := s.DB.Exec(ctx, `DELETE FROM unlock_devices WHERE user_id = $1`, me(r)); err != nil {
-		return err
-	}
-	if _, err := s.Sessions.Revoke(ctx, s.DB, me(r), sessions.RevokeOpts{Except: httpx.SessionID(r)}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	return ok(w)

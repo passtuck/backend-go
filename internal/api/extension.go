@@ -14,8 +14,18 @@ func (s *Server) extensionRoutes(r *httpx.Router) {
 	r.Handle("GET /api/sessions/current/key", s.sessionKey, httpx.Limit(30))
 }
 
+const extensionLinkedNotice = "🧩 До вашого акаунта Passtuck щойно підключили розширення для браузера.\n\n" +
+	"Якщо це були не ви — відкрийте «Налаштування» → «Безпека», завершіть невідомі сеанси й змініть майстер-пароль."
+
 func (s *Server) createExtensionSession(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
+	var kind string
+	if err := s.DB.QueryRow(ctx, `SELECT kind FROM sessions WHERE id = $1 AND user_id = $2`, httpx.SessionID(r), me(r)).Scan(&kind); err != nil {
+		return err
+	}
+	if kind == sessions.ExtensionKind {
+		return httpx.ErrForbidden
+	}
 	var u struct {
 		email, salt, protectedKey, publicKey, protectedPrivateKey string
 		locale                                                    *string
@@ -30,6 +40,7 @@ func (s *Server) createExtensionSession(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
+	s.Telegram.Notify(ctx, me(r), extensionLinkedNotice)
 	return reply(w, 200, map[string]any{
 		"token":               token,
 		"userId":              me(r),

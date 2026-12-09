@@ -109,7 +109,7 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (string, st
 		tag, err := s.db.Exec(ctx, `
 			UPDATE sessions SET last_seen_at = now(), ip = $3
 			WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()
-			  AND (kind = 'extension' OR last_seen_at > now() - make_interval(secs => $4))`,
+			  AND (CASE WHEN kind = 'extension' THEN last_seen_at > now() - interval '30 days' ELSE last_seen_at > now() - make_interval(secs => $4) END)`,
 			claims.SessionID, claims.UserID, httpx.ClientIP(r), s.idle.Seconds())
 		if err != nil {
 			return "", "", err
