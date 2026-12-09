@@ -91,6 +91,7 @@ func (s *Server) routes() {
 	s.shareRoutes(r)
 	s.promoRoutes(r)
 	s.supportRoutes(r)
+	s.banRoutes(r)
 	s.telegramRoutes(r)
 }
 

@@ -13,8 +13,6 @@ import (
 )
 
 func (s *Server) moderationRoutes(r *httpx.Router) {
-	r.Handle("POST /api/admin/users/{userId}/ban", s.admin(s.adminBan), httpx.Limit(20))
-	r.Handle("DELETE /api/admin/users/{userId}/ban", s.admin(s.adminUnban), httpx.Limit(20))
 	r.Handle("DELETE /api/admin/users/{userId}", s.admin(s.adminDeleteUser), httpx.Limit(10))
 	r.Handle("DELETE /api/admin/orgs/{orgId}", s.admin(s.adminDeleteOrg), httpx.Limit(10))
 }
@@ -45,47 +43,6 @@ func (s *Server) moderationTarget(r *http.Request) (id, email, admin string, err
 		err = httpx.Fail(409, "protected_account")
 	}
 	return
-}
-
-func (s *Server) adminBan(w http.ResponseWriter, r *http.Request) error {
-	id, email, admin, err := s.moderationTarget(r)
-	if err != nil {
-		return err
-	}
-	var b moderationBody
-	if err := decode(r, &b); err != nil {
-		return err
-	}
-	reason, err := b.reason()
-	if err != nil {
-		return err
-	}
-	ctx := r.Context()
-	var n int
-	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE users SET banned_at = now(), banned_reason = $2 WHERE id = $1`, id, reason); err != nil {
-			return err
-		}
-		n, err = s.Sessions.Revoke(ctx, tx, id, sessions.RevokeOpts{})
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	s.recordEvent(context.WithoutCancel(ctx), r, id, email, "", "support.ban", "ok", map[string]any{"by": admin, "reason": reason, "sessions": n})
-	return ok(w)
-}
-
-func (s *Server) adminUnban(w http.ResponseWriter, r *http.Request) error {
-	id, email, admin, err := s.moderationTarget(r)
-	if err != nil {
-		return err
-	}
-	if _, err := s.DB.Exec(r.Context(), `UPDATE users SET banned_at = NULL, banned_reason = '' WHERE id = $1`, id); err != nil {
-		return err
-	}
-	s.recordEvent(context.WithoutCancel(r.Context()), r, id, email, "", "support.unban", "ok", map[string]any{"by": admin})
-	return ok(w)
 }
 
 func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) error {

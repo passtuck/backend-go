@@ -15,6 +15,15 @@ type Authenticator interface {
 	Authenticate(ctx context.Context, r *http.Request) (userID, sessionID string, err error)
 }
 
+type Scoper interface {
+	Scope(sessionID string) string
+}
+
+const (
+	scopeBan       = "ban"
+	scopeBanBackup = "ban-backup"
+)
+
 type ctxKey int
 
 const (
@@ -37,6 +46,7 @@ type route struct {
 	auth      bool
 	limit     int
 	bodyLimit int64
+	banned    string
 }
 
 type Option func(*route)
@@ -44,6 +54,20 @@ type Option func(*route)
 func Public() Option             { return func(r *route) { r.auth = false } }
 func Limit(perMinute int) Option { return func(r *route) { r.limit = perMinute } }
 func Body(bytes int64) Option    { return func(r *route) { r.bodyLimit = bytes } }
+func Banned() Option             { return func(r *route) { r.banned = scopeBan } }
+func BannedBackup() Option       { return func(r *route) { r.banned = scopeBanBackup } }
+
+func bannedAllowed(route, scope string) bool {
+	switch scope {
+	case "":
+		return true
+	case scopeBan:
+		return route == scopeBan
+	case scopeBanBackup:
+		return route == scopeBan || route == scopeBanBackup
+	}
+	return false
+}
 
 type Router struct {
 	mux     *http.ServeMux
@@ -80,6 +104,14 @@ func (rt *Router) Handle(pattern string, h HandlerFunc, opts ...Option) {
 			userID, sessionID, err := rt.auth.Authenticate(r.Context(), r)
 			if err != nil {
 				rt.fail(w, r, err)
+				return
+			}
+			scope := ""
+			if sc, ok := rt.auth.(Scoper); ok {
+				scope = sc.Scope(sessionID)
+			}
+			if !bannedAllowed(cfg.banned, scope) {
+				WriteError(w, Fail(403, "banned"))
 				return
 			}
 			r = WithUser(r, userID, sessionID)

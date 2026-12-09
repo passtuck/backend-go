@@ -400,3 +400,28 @@ CREATE INDEX IF NOT EXISTS telegram_messages_chat ON telegram_messages (chat_id,
 ALTER TABLE telegram_contacts ADD COLUMN IF NOT EXISTS support_read_id bigint NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_reason text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS bans (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id          uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message          text NOT NULL DEFAULT '',
+  allow_backup     boolean NOT NULL DEFAULT false,
+  status           text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'final', 'lifted')),
+  created_by       text NOT NULL DEFAULT '',
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  closed_by        text,
+  closed_at        timestamptz,
+  support_read_id  bigint NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS bans_user ON bans (user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS ban_messages (
+  id            bigserial PRIMARY KEY,
+  ban_id        uuid NOT NULL REFERENCES bans(id) ON DELETE CASCADE,
+  from_support  boolean NOT NULL,
+  author        text NOT NULL DEFAULT '',
+  body          text NOT NULL,
+  at            timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ban_messages_ban ON ban_messages (ban_id, id);
+INSERT INTO bans (user_id, created_by, created_at)
+SELECT u.id, 'support', u.banned_at FROM users u
+WHERE u.banned_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.user_id = u.id AND b.status <> 'lifted');

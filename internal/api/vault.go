@@ -52,7 +52,7 @@ func PurgeTrash(ctx context.Context, db *database.DB) error {
 }
 
 func (s *Server) vaultRoutes(r *httpx.Router) {
-	r.Handle("GET /api/orgs/{orgId}/tree", s.tree)
+	r.Handle("GET /api/orgs/{orgId}/tree", s.tree, httpx.BannedBackup())
 	r.Handle("POST /api/orgs/{orgId}/clients", s.createClient)
 	r.Handle("PUT /api/clients/{id}", s.updateClient)
 	r.Handle("DELETE /api/clients/{id}", s.deleteClient)

@@ -226,18 +226,22 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		u.id, httpx.ClientIP(r)); err != nil {
 		return err
 	}
-	token, err := s.Sessions.Open(ctx, s.DB, r, u.id, "password", nil)
-	if err != nil {
-		return err
-	}
-	return reply(w, 200, map[string]any{
-		"token":               token,
+	out := map[string]any{
 		"userId":              u.id,
 		"protectedKey":        u.protectedKey,
 		"publicKey":           u.publicKey,
 		"protectedPrivateKey": u.protectedPrivateKey,
 		"locale":              u.locale,
-	})
+	}
+	token, err := s.Sessions.Open(ctx, s.DB, r, u.id, "password", nil)
+	if isBanned(err) {
+		return s.banLogin(w, r, u.id, out)
+	}
+	if err != nil {
+		return err
+	}
+	out["token"] = token
+	return reply(w, 200, out)
 }
 
 func (s *Server) secondFactor(ctx context.Context, email, userID string, secret *string, lastStep *int64, policy string, knownIP bool, code string) error {

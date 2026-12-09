@@ -24,7 +24,7 @@ var (
 )
 
 func (s *Server) orgRoutes(r *httpx.Router) {
-	r.Handle("GET /api/orgs", s.listOrgs)
+	r.Handle("GET /api/orgs", s.listOrgs, httpx.BannedBackup())
 	r.Handle("POST /api/orgs", s.createOrg)
 	r.Handle("PATCH /api/orgs/{orgId}", s.updateOrg)
 	r.Handle("GET /api/orgs/{orgId}/members", s.listMembers)

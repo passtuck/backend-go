@@ -159,6 +159,12 @@ func (s *Server) telegramLogin(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	token, err := s.Sessions.Open(ctx, s.DB, r, u.id, "telegram", nil)
+	if isBanned(err) {
+		return s.banLogin(w, r, u.id, map[string]any{
+			"userId": u.id, "email": u.email, "protectedKey": u.protectedKey, "publicKey": u.publicKey,
+			"protectedPrivateKey": u.protectedPrivateKey, "locale": u.locale,
+		})
+	}
 	if err != nil {
 		return err
 	}

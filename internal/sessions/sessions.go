@@ -20,6 +20,20 @@ const touchInterval = time.Minute
 
 const ExtensionKind = "extension"
 
+const BanKind = "ban"
+
+const banTTL = 2 * time.Hour
+
+const (
+	ScopeBan       = "ban"
+	ScopeBanBackup = "ban-backup"
+)
+
+type seen struct {
+	at    time.Time
+	scope string
+}
+
 const extensionTTL = 365 * 24 * time.Hour
 
 type Service struct {
@@ -28,11 +42,11 @@ type Service struct {
 	hub     *events.Hub
 	idle    time.Duration
 	mu      sync.Mutex
-	touched map[string]time.Time
+	touched map[string]seen
 }
 
 func New(db *database.DB, signer *security.Signer, hub *events.Hub, idle time.Duration) *Service {
-	return &Service{db: db, signer: signer, hub: hub, idle: idle, touched: map[string]time.Time{}}
+	return &Service{db: db, signer: signer, hub: hub, idle: idle, touched: map[string]seen{}}
 }
 
 func (s *Service) IdleSeconds() float64 { return s.idle.Seconds() }
@@ -75,13 +89,37 @@ func (s *Service) Open(ctx context.Context, q database.Querier, r *http.Request,
 			return "", err
 		}
 	}
-	s.mark(id)
+	s.mark(id, "")
 	return token, nil
 }
 
-func (s *Service) mark(id string) {
+func (s *Service) OpenBan(ctx context.Context, q database.Querier, r *http.Request, userID string) (string, error) {
+	id := NewUUID()
+	token, expires, err := s.signer.SignFor(userID, id, banTTL)
+	if err != nil {
+		return "", err
+	}
+	ua := r.UserAgent()
+	if len(ua) > 400 {
+		ua = ua[:400]
+	}
+	if _, err := q.Exec(ctx, `
+		INSERT INTO sessions (id, user_id, kind, ip, user_agent, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+		id, userID, BanKind, httpx.ClientIP(r), ua, expires); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func (s *Service) Scope(sessionID string) string {
 	s.mu.Lock()
-	s.touched[id] = time.Now()
+	defer s.mu.Unlock()
+	return s.touched[sessionID].scope
+}
+
+func (s *Service) mark(id, scope string) {
+	s.mu.Lock()
+	s.touched[id] = seen{at: time.Now(), scope: scope}
 	s.mu.Unlock()
 }
 
@@ -105,20 +143,30 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (string, st
 	s.mu.Lock()
 	last, ok := s.touched[claims.SessionID]
 	s.mu.Unlock()
-	if !ok || time.Since(last) > touchInterval {
-		tag, err := s.db.Exec(ctx, `
+	if !ok || time.Since(last.at) > touchInterval {
+		var kind string
+		var backup *bool
+		err := s.db.QueryRow(ctx, `
 			UPDATE sessions SET last_seen_at = now(), ip = $3
 			WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()
-			  AND (CASE WHEN kind = 'extension' THEN last_seen_at > now() - interval '30 days' ELSE last_seen_at > now() - make_interval(secs => $4) END)`,
-			claims.SessionID, claims.UserID, httpx.ClientIP(r), s.idle.Seconds())
-		if err != nil {
-			return "", "", err
-		}
-		if tag.RowsAffected() != 1 {
+			  AND (CASE WHEN kind = 'extension' THEN last_seen_at > now() - interval '30 days' ELSE last_seen_at > now() - make_interval(secs => $4) END)
+			RETURNING kind, (SELECT b.allow_backup FROM bans b WHERE b.user_id = sessions.user_id AND b.status <> 'lifted' ORDER BY b.created_at DESC LIMIT 1)`,
+			claims.SessionID, claims.UserID, httpx.ClientIP(r), s.idle.Seconds()).Scan(&kind, &backup)
+		if err == pgx.ErrNoRows {
 			s.forget(claims.SessionID)
 			return "", "", httpx.ErrUnauthorized
 		}
-		s.mark(claims.SessionID)
+		if err != nil {
+			return "", "", err
+		}
+		scope := ""
+		if kind == BanKind {
+			scope = ScopeBan
+			if backup != nil && *backup {
+				scope = ScopeBanBackup
+			}
+		}
+		s.mark(claims.SessionID, scope)
 	}
 	return claims.UserID, claims.SessionID, nil
 }
@@ -127,11 +175,11 @@ func (s *Service) Touch(ctx context.Context, sessionID string) {
 	s.mu.Lock()
 	last, ok := s.touched[sessionID]
 	s.mu.Unlock()
-	if ok && time.Since(last) < touchInterval {
+	if ok && time.Since(last.at) < touchInterval {
 		return
 	}
-	if _, err := s.db.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1 AND revoked_at IS NULL`, sessionID); err == nil {
-		s.mark(sessionID)
+	if _, err := s.db.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1 AND revoked_at IS NULL`, sessionID); err == nil && ok {
+		s.mark(sessionID, last.scope)
 	}
 }
 
