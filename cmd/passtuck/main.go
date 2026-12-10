@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,6 +25,7 @@ import (
 	"github.com/passtuck/backend-go/internal/plans"
 	"github.com/passtuck/backend-go/internal/security"
 	"github.com/passtuck/backend-go/internal/sessions"
+	"github.com/passtuck/backend-go/internal/status"
 	"github.com/passtuck/backend-go/internal/telegram"
 )
 
@@ -81,6 +83,19 @@ func run() error {
 	hub := events.NewHub(db, log)
 	bot := telegram.New(db, log, telegram.Options{Token: cfg.TelegramToken, AppURL: cfg.PublicURL, SupportChat: cfg.TelegramChat, Operators: cfg.RootOwners, OnSupport: func() { hub.User(events.SupportChannel, "support") }})
 	sessionService := sessions.New(db, security.NewSigner(signingKey, cfg.TokenTTL), hub, cfg.SessionIdle)
+	statusLog := log.With("component", "status")
+	statusMonitor := status.NewMonitor(db.Pool, status.BuildComponents(status.Targets{
+		SiteURL: cfg.SiteURL,
+		AppURL:  cfg.PublicURL,
+		SelfURL: selfURL(cfg.Addr),
+		PingDB:  db.Ping,
+	}), statusLog)
+	statusRegions := status.NewRegions(db.Pool, status.ParseTargets(cfg.StatusRegions, cfg.SiteURL, cfg.PublicURL), cfg.Globalping, statusLog)
+	if cfg.StatusMonitor {
+		statusMonitor.Schedule(ctx)
+		statusRegions.Schedule(ctx)
+	}
+
 	server := api.New(api.Deps{
 		Config:         cfg,
 		DB:             db,
@@ -92,6 +107,7 @@ func run() error {
 		Log:            log,
 		PreloginSecret: preloginSecret,
 		Telegram:       bot,
+		Status:         status.NewController(db.Pool, statusMonitor, statusRegions, statusLog),
 	})
 	go bot.Run(ctx)
 
@@ -141,6 +157,14 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return httpServer.Shutdown(shutdownCtx)
+}
+
+func selfURL(addr string) string {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		port = "8080"
+	}
+	return "http://127.0.0.1:" + port + "/api/health"
 }
 
 func healthcheck() int {

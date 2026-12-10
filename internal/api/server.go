@@ -18,6 +18,7 @@ import (
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/icons"
 	"github.com/passtuck/backend-go/internal/sessions"
+	"github.com/passtuck/backend-go/internal/status"
 	"github.com/passtuck/backend-go/internal/telegram"
 )
 
@@ -32,6 +33,7 @@ type Deps struct {
 	Log            *slog.Logger
 	PreloginSecret string
 	Telegram       *telegram.Bot
+	Status         *status.Controller
 }
 
 const (
@@ -75,6 +77,11 @@ func (s *Server) routes() {
 	r.Handle("GET /api/health", s.health, httpx.Public())
 	r.Handle("GET /api/events", s.events, httpx.Limit(60), httpx.Banned())
 	r.Handle("GET /api/icon/{domain}", s.icon)
+	if s.Status != nil {
+		r.Handle("GET /api/status", s.Status.Report, httpx.Public(), httpx.Limit(120))
+		r.Handle("GET /api/status/incidents", s.Status.History, httpx.Public(), httpx.Limit(60))
+		r.Handle("GET /api/status/incidents/{id}", s.Status.Incident, httpx.Public(), httpx.Limit(60))
+	}
 	s.authRoutes(r)
 	s.accountRoutes(r)
 	s.extensionRoutes(r)

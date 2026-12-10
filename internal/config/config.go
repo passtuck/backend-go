@@ -31,6 +31,9 @@ type Config struct {
 	TelegramChat   int64
 	PublicURL      string
 	SiteURL        string
+	StatusMonitor  bool
+	StatusRegions  string
+	Globalping     string
 }
 
 func Load() (Config, error) {
@@ -73,6 +76,9 @@ func Load() (Config, error) {
 		TelegramChat:   telegramChat(),
 		PublicURL:      strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
 		SiteURL:        strings.TrimRight(env("SITE_URL", "https://passtuck.com"), "/"),
+		StatusMonitor:  os.Getenv("STATUS_MONITOR") != "off",
+		StatusRegions:  strings.TrimSpace(os.Getenv("STATUS_REGIONS")),
+		Globalping:     strings.TrimSpace(os.Getenv("GLOBALPING_TOKEN")),
 	}, nil
 }
 
