@@ -63,7 +63,7 @@ We will not take legal action against research that:
 - does not degrade the service for other users
 - is reported to us privately and not disclosed before a fix is available
 
-## Hardening checklist for licensed operators
+## Hardening checklist for self-hosting
 
 - Set a long random `POSTGRES_PASSWORD` and never use the development default.
 - Serve the application only over HTTPS behind a reverse proxy and set `TRUST_PROXY=true`.

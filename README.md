@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-    <img src="docs/assets/logo-light.svg" alt="Passtuck" height="96">
-  </picture>
+  <img src="docs/assets/banner.png" alt="Passtuck on a phone and in the browser" width="100%">
 </p>
 
 <p align="center">
@@ -11,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-view%20only-8b74e8" alt="License: view only"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-8b74e8" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/go-1.26-8b74e8" alt="Go 1.26">
   <img src="https://img.shields.io/badge/version-1.0.0-8b74e8" alt="Version 1.0.0">
   <img src="https://img.shields.io/badge/image-24%20MB-8b74e8" alt="Docker image 24 MB">
@@ -36,6 +33,7 @@
 - [Testing](#testing)
 - [Footprint](#footprint)
 - [Security](#security)
+- [Contributing](#contributing)
 - [Code of conduct](#code-of-conduct)
 - [License](#license)
 
@@ -45,7 +43,7 @@ Passtuck keeps a team's passwords, hosting credentials, SSH keys and other secre
 
 The server is a single static Go binary backed by PostgreSQL. It can also serve the built web client, so one small container runs the whole product.
 
-> **Why the code is public.** The source is published so that anyone can verify how Passtuck treats data. It is not open source: see [License](#license).
+> **Open source.** Passtuck is free software under the [GNU AGPL-3.0](LICENSE). Anyone can read, run, change and self-host it. The other parts live in [app](https://github.com/passtuck/app) (web client and all client-side cryptography), [extension](https://github.com/passtuck/extension) and [desktop](https://github.com/passtuck/desktop).
 
 ## Features
 
@@ -131,8 +129,6 @@ A full database leak exposes no vault contents. The client-side cryptography liv
 Every request that touches data goes through the access guard, which checks membership, two-factor requirements and resource permissions, and writes the audit log. The permission model is a set of pure functions with no I/O, which keeps it easy to test. See [docs/architecture.md](docs/architecture.md) for the full description.
 
 ## Running locally
-
-The license allows running the server on your own computer to review and verify it.
 
 ### Requirements
 
@@ -252,14 +248,18 @@ Memory grows temporarily during sign-ins, because every scrypt verification uses
 
 Please do not report vulnerabilities in public issues. See [SECURITY.md](SECURITY.md) for how to report them privately.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Code of conduct
 
 Everyone taking part in issues and discussions is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-The source code is published **for transparency only** under the [Passtuck Source Available License (View Only)](LICENSE). It is not open source.
+Copyright © 2026 Passtuck.
 
-- You may read the code and run it on your own computer to verify its security and how it handles data.
-- You may not use it in production or for storing real secrets, copy or modify it, redistribute it, host it as a service or build a competing product from it.
-- Any other use requires a separate written agreement. Open an issue in this repository to ask.
+Passtuck is licensed under the [GNU Affero General Public License v3.0](LICENSE). You may use, study, change and share it, including running it as a service. If you run a modified version for other people over a network, you must offer them its source code under the same license.
+
+"Passtuck" and the Passtuck logo are trademarks of the project and are not covered by the code license. A public fork or hosted service needs its own name.
