@@ -151,6 +151,9 @@ func (s *Server) telegramLogin(w http.ResponseWriter, r *http.Request) error {
 		return httpx.Fail(401, "invalid_credentials")
 	}
 	ctx := r.Context()
+	if u.totpSecret, err = s.openTOTP(u.id, u.totpSecret); err != nil {
+		return err
+	}
 	if err := s.secondFactor(ctx, u.email, u.id, u.totpSecret, u.lastStep, u.totpPolicy, u.knownIP, str(b.TOTP)); err != nil {
 		return err
 	}

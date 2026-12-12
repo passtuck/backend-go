@@ -181,6 +181,7 @@ All settings come from environment variables.
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | `postgres://passtuck:passtuck@localhost:5432/passtuck` | PostgreSQL connection string. The default is for local development only. |
+| `TOTP_ENCRYPTION_KEY` | — | 32 random bytes in base64 (`openssl rand -base64 32`). Encrypts 2FA secrets in the database; existing secrets are encrypted on start. Keep it outside the database and never change it without migrating, or users with 2FA cannot sign in. |
 | `PORT` | `8080` | HTTP port. |
 | `HOST` | `0.0.0.0` | Interface to bind to. |
 | `APP_NAME` | `Passtuck` | Product name shown in authenticator apps. |

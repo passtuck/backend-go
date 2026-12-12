@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net"
 	"os"
@@ -34,6 +35,7 @@ type Config struct {
 	StatusMonitor  bool
 	StatusRegions  string
 	Globalping     string
+	TOTPKey        []byte
 }
 
 func Load() (Config, error) {
@@ -55,7 +57,15 @@ func Load() (Config, error) {
 			origins = append(origins, o)
 		}
 	}
+	var totpKey []byte
+	if v := strings.TrimSpace(os.Getenv("TOTP_ENCRYPTION_KEY")); v != "" {
+		totpKey, err = base64.StdEncoding.DecodeString(v)
+		if err != nil || len(totpKey) != 32 {
+			return Config{}, fmt.Errorf("TOTP_ENCRYPTION_KEY: want 32 bytes in base64")
+		}
+	}
 	return Config{
+		TOTPKey:        totpKey,
 		AppName:        env("APP_NAME", "Passtuck"),
 		Addr:           net.JoinHostPort(os.Getenv("HOST"), strconv.Itoa(port)),
 		DatabaseURL:    env("DATABASE_URL", "postgres://passtuck:passtuck@localhost:5432/passtuck"),

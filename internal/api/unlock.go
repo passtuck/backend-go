@@ -173,6 +173,9 @@ func (s *Server) unlockDevice(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if d.totpSecret, err = s.openTOTP(d.userID, d.totpSecret); err != nil {
+		return err
+	}
 	revoke := func() error {
 		if _, err := s.DB.Exec(ctx, `DELETE FROM unlock_devices WHERE id = $1`, id); err != nil {
 			return err

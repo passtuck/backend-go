@@ -17,6 +17,7 @@ import (
 	"github.com/passtuck/backend-go/internal/events"
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/icons"
+	"github.com/passtuck/backend-go/internal/security"
 	"github.com/passtuck/backend-go/internal/sessions"
 	"github.com/passtuck/backend-go/internal/status"
 	"github.com/passtuck/backend-go/internal/telegram"
@@ -34,6 +35,7 @@ type Deps struct {
 	PreloginSecret string
 	Telegram       *telegram.Bot
 	Status         *status.Controller
+	TOTPBox        *security.SecretBox
 }
 
 const (

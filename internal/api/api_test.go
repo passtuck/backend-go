@@ -122,6 +122,7 @@ func newEnvWith(t *testing.T, tune func(*config.Config)) *env {
 		Breach:         breach.New(),
 		Log:            log,
 		PreloginSecret: "test",
+		TOTPBox:        mustBox(t, cfg.TOTPKey),
 	})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)

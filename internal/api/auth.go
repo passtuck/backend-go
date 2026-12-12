@@ -219,6 +219,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		s.loginFails.Allow(failKey, maxLoginFails)
 		return httpx.Fail(401, "invalid_credentials")
 	}
+	if u.totpSecret, err = s.openTOTP(u.id, u.totpSecret); err != nil {
+		return err
+	}
 	if err := s.secondFactor(ctx, email, u.id, u.totpSecret, u.lastStep, u.policy, u.knownIP, str(b.TOTP)); err != nil {
 		return err
 	}
@@ -430,7 +433,11 @@ func (s *Server) setup2fa(w http.ResponseWriter, r *http.Request) error {
 		return httpx.Fail(409, "totp_already_enabled")
 	}
 	pending := security.NewTOTPSecret()
-	if _, err := s.DB.Exec(ctx, `UPDATE users SET totp_pending = $1 WHERE id = $2`, pending, me(r)); err != nil {
+	stored, err := s.sealTOTP(me(r), pending)
+	if err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE users SET totp_pending = $1 WHERE id = $2`, stored, me(r)); err != nil {
 		return err
 	}
 	uri := security.TOTPURI(email, s.Config.AppName, pending)
@@ -463,12 +470,16 @@ func (s *Server) enable2fa(w http.ResponseWriter, r *http.Request) error {
 	if pending == nil {
 		return httpx.Fail(400, "totp_not_pending")
 	}
+	pending, err := s.openTOTP(me(r), pending)
+	if err != nil {
+		return err
+	}
 	step, valid := security.CheckTOTP(*pending, b.Code, nil)
 	if !valid {
 		return httpx.Fail(400, "invalid_totp")
 	}
 	var codes []string
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = $1 WHERE id = $2`, step, me(r)); err != nil {
 			return err
 		}
@@ -516,6 +527,10 @@ func (s *Server) disable2fa(w http.ResponseWriter, r *http.Request) error {
 	}
 	if enforced {
 		return httpx.Fail(409, "twofa_enforced")
+	}
+	secret, err := s.openTOTP(me(r), secret)
+	if err != nil {
+		return err
 	}
 	if err := s.consumeTOTP(ctx, me(r), *secret, b.Code, lastStep); err != nil {
 		return err

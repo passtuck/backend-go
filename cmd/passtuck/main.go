@@ -80,6 +80,18 @@ func run() error {
 		return fmt.Errorf("load prelogin secret: %w", err)
 	}
 
+	totpBox, err := security.NewSecretBox(cfg.TOTPKey)
+	if err != nil {
+		return fmt.Errorf("totp key: %w", err)
+	}
+	if totpBox == nil {
+		log.Warn("TOTP_ENCRYPTION_KEY is not set: 2FA secrets are stored without encryption")
+	} else if n, err := api.SealTOTPSecrets(ctx, db, totpBox); err != nil {
+		return fmt.Errorf("seal totp secrets: %w", err)
+	} else if n > 0 {
+		log.Info("sealed existing 2FA secrets", "count", n)
+	}
+
 	hub := events.NewHub(db, log)
 	bot := telegram.New(db, log, telegram.Options{Token: cfg.TelegramToken, AppURL: cfg.PublicURL, SupportChat: cfg.TelegramChat, Operators: cfg.RootOwners, OnSupport: func() { hub.User(events.SupportChannel, "support") }})
 	sessionService := sessions.New(db, security.NewSigner(signingKey, cfg.TokenTTL), hub, cfg.SessionIdle)
@@ -108,6 +120,7 @@ func run() error {
 		PreloginSecret: preloginSecret,
 		Telegram:       bot,
 		Status:         status.NewController(db.Pool, statusMonitor, statusRegions, statusLog),
+		TOTPBox:        totpBox,
 	})
 	go bot.Run(ctx)
 
