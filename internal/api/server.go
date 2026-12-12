@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -105,6 +106,16 @@ func (s *Server) routes() {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.Query().Get("deep") == "1" {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if err := s.DB.Ping(ctx); err != nil {
+			httpx.WriteJSON(w, 503, map[string]any{"ok": false, "database": false})
+			return nil
+		}
+		httpx.WriteJSON(w, 200, map[string]any{"ok": true, "database": true})
+		return nil
+	}
 	httpx.WriteJSON(w, 200, httpx.OK)
 	return nil
 }

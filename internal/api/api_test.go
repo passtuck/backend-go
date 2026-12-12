@@ -580,3 +580,12 @@ func TestTeamLimitCountsOwnedTeams(t *testing.T) {
 	e.setPlan(owner.orgID, map[string]any{"plan": "agency"})
 	e.expect(e.createTeam(owner), 201, "agency owner has no team limit")
 }
+
+func TestDeepHealthChecksTheDatabase(t *testing.T) {
+	e := newEnv(t)
+	e.expect(e.call("GET", "/api/health", "", nil), 200, "shallow health")
+	r := e.expect(e.call("GET", "/api/health?deep=1", "", nil), 200, "deep health")
+	if r.body["database"] != true {
+		t.Fatalf("deep health must report the database: %s", r.raw)
+	}
+}
