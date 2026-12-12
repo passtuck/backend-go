@@ -115,7 +115,8 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 			changed, err = refundSale(ctx, tx, sl)
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM payments WHERE provider = 'gumroad' AND sale_id = $1 AND status IN ('test', 'unmatched')`, sl.ID); err != nil {
+		var prevStatus string
+		if err := tx.QueryRow(ctx, `DELETE FROM payments WHERE provider = 'gumroad' AND sale_id = $1 AND status IN ('test', 'unmatched') RETURNING status`, sl.ID).Scan(&prevStatus); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		status := "unmatched"
@@ -159,7 +160,7 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 		if tag.RowsAffected() == 0 {
 			return errDuplicateSale
 		}
-		if status != "test" && !sl.Recurring {
+		if status != "test" && !sl.Recurring && prevStatus != "unmatched" {
 			if err := markPromoUsed(ctx, tx, sl.OfferCode, sl.ID, sl.Email, sl.TeamEmail); err != nil {
 				return err
 			}
