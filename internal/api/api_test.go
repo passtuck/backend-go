@@ -407,7 +407,7 @@ func TestPasskeyUnlockIsSingleUse(t *testing.T) {
 	e.expect(e.call("POST", "/api/unlock-devices/"+id+"/unlock", "", map[string]any{"passkey": tampered}), 401, "bad signature")
 }
 
-func TestLoginLockoutPerAccount(t *testing.T) {
+func TestWrongPasswordsCannotLockOutOthers(t *testing.T) {
 	e := newEnv(t)
 	u := e.register("ivan")
 	wrong := map[string]any{"email": u.email, "authHash": b64(32)}
@@ -415,9 +415,11 @@ func TestLoginLockoutPerAccount(t *testing.T) {
 		e.expect(e.call("POST", "/api/auth/login", "", wrong, "X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+1)), 401, "wrong password")
 	}
 	right := map[string]any{"email": u.email, "authHash": u.authHash}
-	e.expect(e.call("POST", "/api/auth/login", "", right, "X-Forwarded-For", "198.51.100.7"), 429, "correct password while the account is locked")
-	other := e.register("judy")
-	e.expect(e.call("POST", "/api/auth/login", "", map[string]any{"email": other.email, "authHash": other.authHash}, "X-Forwarded-For", "198.51.100.8"), 200, "other accounts are not affected")
+	e.expect(e.call("POST", "/api/auth/login", "", right, "X-Forwarded-For", "198.51.100.7"), 200, "owner still logs in from their own address")
+	for i := 0; i < maxLoginFails; i++ {
+		e.expect(e.call("POST", "/api/auth/login", "", wrong, "X-Forwarded-For", "203.0.113.200"), 401, "wrong password from one address")
+	}
+	e.expect(e.call("POST", "/api/auth/login", "", right, "X-Forwarded-For", "203.0.113.200"), 429, "that address is locked for this account")
 }
 
 func TestAccountTheme(t *testing.T) {

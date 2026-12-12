@@ -141,12 +141,13 @@ func (s *Server) telegramLogin(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if s.loginFails.Exceeded(u.email, maxLoginFails) {
+	failKey := u.email + "|" + httpx.ClientIP(r)
+	if s.loginFails.Exceeded(u.email, maxLoginFails) || s.loginFails.Exceeded(failKey, maxLoginFails) {
 		security.BurnTime(b.AuthHash)
 		return httpx.ErrRateLimited
 	}
 	if !security.VerifySecret(b.AuthHash, u.authHash) {
-		s.loginFails.Allow(u.email, maxLoginFails)
+		s.loginFails.Allow(failKey, maxLoginFails)
 		return httpx.Fail(401, "invalid_credentials")
 	}
 	ctx := r.Context()

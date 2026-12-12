@@ -11,6 +11,22 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: passtuck
+          POSTGRES_PASSWORD: passtuck
+          POSTGRES_DB: passtuck
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U passtuck"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_ADMIN_DATABASE_URL: postgres://passtuck:passtuck@localhost:5432/passtuck
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

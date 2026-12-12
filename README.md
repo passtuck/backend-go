@@ -103,6 +103,10 @@ The server is a single static Go binary backed by PostgreSQL. It can also serve 
 
 A full database leak exposes no vault contents. The client-side cryptography lives in the web client repository.
 
+**Known limits**
+- Quick unlock (PIN, TOTP, passkey or one click) keeps the user key on the device, encrypted with a per-device secret that the server stores and returns after the check. Someone who holds both a database copy and that device's browser profile can open the vault without the master password. Removing the device in settings, or changing the master password, deletes the secret on the server.
+- Public keys of other members come from the server. A compromised server could hand out its own key when a folder is shared; members can compare key fingerprints in settings to rule this out.
+
 ## Architecture
 
 ```

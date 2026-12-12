@@ -42,3 +42,13 @@ func TestShareValidationAndExpiry(t *testing.T) {
 		t.Fatalf("expired share kept: %d %v", left, err)
 	}
 }
+
+func TestShareStoreIsCapped(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := testDB.Exec(ctx, `INSERT INTO shares (cipher, expires_at) VALUES (repeat('a', $1), now() + interval '1 hour')`, shareStoreLimit); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = testDB.Exec(ctx, `DELETE FROM shares WHERE length(cipher) = $1`, shareStoreLimit) })
+	e.expect(e.call("POST", "/api/shares", "", map[string]any{"cipher": cipher(), "ttl": 3600}), 429, "store full")
+}

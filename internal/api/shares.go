@@ -14,8 +14,10 @@ import (
 
 var shareTTLs = []int{3600, 86400, 7 * 86400}
 
+const shareStoreLimit = 100 * 1024 * 1024
+
 func (s *Server) shareRoutes(r *httpx.Router) {
-	r.Handle("POST /api/shares", s.createShare, httpx.Public(), httpx.Limit(30), httpx.Body(96*1024))
+	r.Handle("POST /api/shares", s.createShare, httpx.Public(), httpx.Limit(30), httpx.Body(64*1024))
 	r.Handle("GET /api/shares/{id}", s.shareInfo, httpx.Public(), httpx.Limit(60))
 	r.Handle("POST /api/shares/{id}/open", s.openShare, httpx.Public(), httpx.Limit(30))
 }
@@ -33,9 +35,14 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) error {
 	}
 	var id string
 	var expires time.Time
-	err := s.DB.QueryRow(r.Context(),
-		`INSERT INTO shares (cipher, expires_at) VALUES ($1, now() + make_interval(secs => $2)) RETURNING id, expires_at`,
-		b.Cipher, b.TTL).Scan(&id, &expires)
+	err := s.DB.QueryRow(r.Context(), `
+		INSERT INTO shares (cipher, expires_at) SELECT $1, now() + make_interval(secs => $2)
+		WHERE (SELECT coalesce(sum(length(cipher)), 0) FROM shares WHERE expires_at > now()) < $3
+		RETURNING id, expires_at`,
+		b.Cipher, b.TTL, shareStoreLimit).Scan(&id, &expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrRateLimited
+	}
 	if err != nil {
 		return err
 	}
