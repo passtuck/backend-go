@@ -43,7 +43,7 @@ Passtuck keeps a team's passwords, hosting credentials, SSH keys and other secre
 
 The server is a single static Go binary backed by PostgreSQL. It can also serve the built web client, so one small container runs the whole product.
 
-> **Open source.** Passtuck is free software under the [GNU AGPL-3.0](LICENSE). Anyone can read, run, change and self-host it. The other parts live in [app](https://github.com/passtuck/app) (web client and all client-side cryptography), [extension](https://github.com/passtuck/extension) and [desktop](https://github.com/passtuck/desktop).
+> **Open source.** Passtuck is free software under the [GNU AGPL-3.0](LICENSE). Anyone can read, run, change and self-host it. The other parts live in [app](https://github.com/passtuck/app) (web client and all client-side cryptography), [extension](https://github.com/passtuck/extension) and [download](https://github.com/passtuck/download) (desktop app).
 
 ## Features
 
