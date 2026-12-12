@@ -29,14 +29,17 @@ func VerifyInitData(botToken, raw string, now time.Time) (int64, error) {
 	if hash == "" {
 		return 0, ErrInitData
 	}
-	pairs := make([]string, 0, len(values))
+	keys := make([]string, 0, len(values))
 	for k := range values {
-		if k == "hash" {
-			continue
+		if k != "hash" {
+			keys = append(keys, k)
 		}
-		pairs = append(pairs, k+"="+values.Get(k))
 	}
-	sort.Strings(pairs)
+	sort.Strings(keys)
+	pairs := make([]string, len(keys))
+	for i, k := range keys {
+		pairs[i] = k + "=" + values.Get(k)
+	}
 	secret := hmac.New(sha256.New, []byte("WebAppData"))
 	secret.Write([]byte(botToken))
 	mac := hmac.New(sha256.New, secret.Sum(nil))
