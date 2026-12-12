@@ -596,7 +596,7 @@ func (b *Bot) supportTargets(ctx context.Context, from int64) []int64 {
 
 func (b *Bot) askSupport(ctx context.Context, chat int64) {
 	b.setMode(chat, modeSupport)
-	_, _ = b.client.Send(ctx, chat, "🆘 <b>Підтримка</b>\n\nНапишіть одним повідомленням ваше звернення — і ми вам допоможемо. Відповідь прийде сюди, у цей чат.\n\n⚠️ Ніколи не надсилайте паролі чи майстер-пароль — підтримка їх не потребує.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
+	_, _ = b.client.Send(ctx, chat, "🆘 <b>Підтримка</b>\n\nНапишіть одним повідомленням ваше звернення — і ми вам допоможемо. Відповідь прийде сюди, у цей чат.\n\n⚠️ Ніколи не надсилайте паролі, майстер-пароль чи скриншоти, на яких їх видно, — підтримка їх не потребує.", &InlineKeyboard{InlineKeyboard: [][]InlineButton{{{Text: "❌ Скасувати", CallbackData: "cancel"}}}})
 }
 
 func (b *Bot) recentChat(ctx context.Context, chat int64) bool {
