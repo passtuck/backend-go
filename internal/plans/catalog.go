@@ -33,12 +33,16 @@ type Tier struct {
 }
 
 type Catalog struct {
-	Free   Tier `json:"free"`
-	Pro    Tier `json:"pro"`
-	Agency Tier `json:"agency"`
+	Free    Tier    `json:"free"`
+	Pro     Tier    `json:"pro"`
+	Agency  Tier    `json:"agency"`
+	UsdRate float64 `json:"usdRate"`
 }
 
+const DefaultUsdRate = 45
+
 var Default = Catalog{
+	UsdRate: DefaultUsdRate,
 	Free: Tier{Name: "Безкоштовний", Note: "Для невеликих команд і фрилансерів. Усі функції, без картки.", Support: "протягом 24 годин",
 		Limits: Limits{Members: 10, LogDays: 15, RequestsPerMonth: 10, TeamsPerUser: 1, TotpItems: 10}},
 	Pro: Tier{Name: "Про", Note: "Для студій, що ростуть. Одна ціна на всю команду.", Month: 290, Year: 2900, SeatPrice: 29, Support: "протягом 24 годин", Featured: true,
@@ -79,6 +83,12 @@ func (c *Catalog) Normalize() error {
 		if bad {
 			return ErrInvalid
 		}
+	}
+	if c.UsdRate == 0 {
+		c.UsdRate = DefaultUsdRate
+	}
+	if c.UsdRate < 1 || c.UsdRate > 10_000 {
+		return ErrInvalid
 	}
 	c.Free.Month, c.Free.Year, c.Free.SeatPrice, c.Free.Discount = 0, 0, 0, Discount{}
 	return nil
