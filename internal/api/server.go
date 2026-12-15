@@ -18,6 +18,7 @@ import (
 	"github.com/passtuck/backend-go/internal/events"
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/icons"
+	"github.com/passtuck/backend-go/internal/paddle"
 	"github.com/passtuck/backend-go/internal/security"
 	"github.com/passtuck/backend-go/internal/sessions"
 	"github.com/passtuck/backend-go/internal/status"
@@ -48,10 +49,17 @@ type Server struct {
 	Deps
 	router     *httpx.Router
 	loginFails *httpx.RateLimiter
+	paddle     *paddle.Client
+	pcat       paddleCatalog
+	pips       paddleIPs
 }
 
 func New(d Deps) *Server {
 	s := &Server{Deps: d, router: httpx.NewRouter(d.Sessions, d.Log), loginFails: httpx.NewRateLimiter(loginFailWindow)}
+	if d.Config.PaddleKey != "" {
+		s.paddle = paddle.New(d.Config.PaddleKey)
+		httpx.AllowFrames(d.Config.SiteURL)
+	}
 	s.routes()
 	return s
 }
@@ -98,6 +106,7 @@ func (s *Server) routes() {
 	s.rootRoutes(r)
 	s.chatRoutes(r)
 	s.billingRoutes(r)
+	s.paddleRoutes(r)
 	s.shareRoutes(r)
 	s.promoRoutes(r)
 	s.supportRoutes(r)

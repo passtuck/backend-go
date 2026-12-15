@@ -477,3 +477,36 @@ CREATE TABLE IF NOT EXISTS status_regions (
 );
 
 ALTER TABLE items ADD COLUMN IF NOT EXISTS has_totp boolean NOT NULL DEFAULT false;
+
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS billing jsonb;
+CREATE TABLE IF NOT EXISTS paddle_events (
+  event_id   text PRIMARY KEY,
+  event_type text NOT NULL,
+  at         timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS paddle_customers (
+  customer_id text PRIMARY KEY,
+  email       text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS paddle_subscriptions (
+  subscription_id         text PRIMARY KEY,
+  customer_id             text NOT NULL REFERENCES paddle_customers(customer_id),
+  org_id                  uuid REFERENCES orgs(id) ON DELETE SET NULL,
+  status                  text NOT NULL,
+  price_id                text NOT NULL,
+  product_id              text NOT NULL,
+  plan                    text NOT NULL DEFAULT '',
+  period                  text NOT NULL DEFAULT '',
+  seats                   integer NOT NULL DEFAULT 0,
+  currency                text NOT NULL DEFAULT '',
+  current_period_ends_at  timestamptz,
+  scheduled_change_action text,
+  scheduled_change_at     timestamptz,
+  paddle_updated_at       timestamptz,
+  created_at              timestamptz NOT NULL DEFAULT now(),
+  updated_at              timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS paddle_subscriptions_org ON paddle_subscriptions(org_id);

@@ -11,6 +11,21 @@ import (
 const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; " +
 	"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors https://web.telegram.org https://webk.telegram.org https://webz.telegram.org; form-action 'self'"
 
+var csp = contentSecurityPolicy
+
+func AllowFrames(origins ...string) {
+	list := []string{}
+	for _, o := range origins {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); strings.HasPrefix(o, "https://") || strings.HasPrefix(o, "http://localhost") {
+			list = append(list, o)
+		}
+	}
+	csp = contentSecurityPolicy
+	if len(list) > 0 {
+		csp += "; frame-src " + strings.Join(list, " ")
+	}
+}
+
 func Chain(h http.Handler, middleware ...func(http.Handler) http.Handler) http.Handler {
 	for i := len(middleware) - 1; i >= 0; i-- {
 		h = middleware[i](h)
@@ -32,7 +47,7 @@ func (w *headerWriter) WriteHeader(status int) {
 		w.status = status
 		h := w.Header()
 		if h.Get("Content-Security-Policy") == "" {
-			h.Set("Content-Security-Policy", contentSecurityPolicy)
+			h.Set("Content-Security-Policy", csp)
 		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		if w.api {

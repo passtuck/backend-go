@@ -147,10 +147,21 @@ func (s *Server) listOrgs(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		o["plan"] = map[string]any{
+		info := map[string]any{
 			"plan": st.Plan, "until": st.Until, "limits": st.Limits,
 			"usage": map[string]int{"members": seats, "requestsThisMonth": reqs, "totpItems": totp},
 		}
+		b, err := loadBilling(r.Context(), s.DB, id, false)
+		if err != nil {
+			return err
+		}
+		if b != nil && b.SubscriptionID != "" {
+			info["billing"] = map[string]any{
+				"provider": b.Provider, "status": b.Status, "plan": b.Plan, "period": b.Period, "seats": b.Seats,
+				"nextBilledAt": b.NextBilledAt, "cancelAt": b.CancelAt, "live": b.live(),
+			}
+		}
+		o["plan"] = info
 	}
 	return reply(w, 200, list(out))
 }

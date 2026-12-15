@@ -28,6 +28,9 @@ type Config struct {
 	GumroadTest    bool
 	GumroadToken   string
 	GumroadProdID  string
+	PaddleKey      string
+	PaddleClient   string
+	PaddleSecret   string
 	TelegramToken  string
 	TelegramChat   int64
 	PublicURL      string
@@ -82,6 +85,9 @@ func Load() (Config, error) {
 		GumroadTest:    os.Getenv("GUMROAD_ACCEPT_TEST") == "true",
 		GumroadToken:   strings.TrimSpace(os.Getenv("GUMROAD_ACCESS_TOKEN")),
 		GumroadProdID:  strings.TrimSpace(os.Getenv("GUMROAD_PRODUCT_ID")),
+		PaddleKey:      strings.TrimSpace(os.Getenv("PADDLE_API_KEY")),
+		PaddleClient:   strings.TrimSpace(os.Getenv("PADDLE_CLIENT_TOKEN")),
+		PaddleSecret:   strings.TrimSpace(os.Getenv("PADDLE_WEBHOOK_SECRET")),
 		TelegramToken:  strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
 		TelegramChat:   telegramChat(),
 		PublicURL:      strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),

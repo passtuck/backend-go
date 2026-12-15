@@ -44,6 +44,11 @@ func (s *Server) adminSavePlans(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
+	if s.paddleOn() {
+		if _, err := s.paddleCatalog(r.Context(), true); err != nil {
+			s.Log.Error("paddle sync after saving plans", "error", err)
+		}
+	}
 	return reply(w, 200, plans.Current())
 }
 

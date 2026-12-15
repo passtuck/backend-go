@@ -140,8 +140,16 @@ func run() error {
 		if err := server.SyncOfferCodes(ctx); err != nil {
 			log.Error("sync offer codes", "error", err)
 		}
+		if err := server.SyncPaddle(ctx); err != nil {
+			log.Error("sync paddle catalog", "error", err)
+		}
 	}, time.Hour)
 	go runJobs(ctx, log, func(context.Context) { server.Sweep() }, time.Minute)
+	go runJobs(ctx, log, func(ctx context.Context) {
+		if err := server.ReconcilePaddle(ctx); err != nil {
+			log.Error("reconcile paddle", "error", err)
+		}
+	}, 5*time.Minute)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
