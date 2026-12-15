@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,15 +22,16 @@ type Discount struct {
 }
 
 type Tier struct {
-	Name      string   `json:"name"`
-	Note      string   `json:"note"`
-	Month     int      `json:"month"`
-	Year      int      `json:"year"`
-	SeatPrice int      `json:"seatPrice"`
-	Support   string   `json:"support"`
-	Featured  bool     `json:"featured"`
-	Limits    Limits   `json:"limits"`
-	Discount  Discount `json:"discount"`
+	Name       string   `json:"name"`
+	Note       string   `json:"note"`
+	Month      int      `json:"month"`
+	Year       int      `json:"year"`
+	GiftMonths int      `json:"giftMonths"`
+	SeatPrice  int      `json:"seatPrice"`
+	Support    string   `json:"support"`
+	Featured   bool     `json:"featured"`
+	Limits     Limits   `json:"limits"`
+	Discount   Discount `json:"discount"`
 }
 
 type Catalog struct {
@@ -45,9 +47,9 @@ var Default = Catalog{
 	UsdRate: DefaultUsdRate,
 	Free: Tier{Name: "Безкоштовний", Note: "Для невеликих команд і фрилансерів. Усі функції, без картки.", Support: "протягом 24 годин",
 		Limits: Limits{Members: 10, LogDays: 15, RequestsPerMonth: 10, TeamsPerUser: 1, TotpItems: 10}},
-	Pro: Tier{Name: "Про", Note: "Для студій, що ростуть. Одна ціна на всю команду.", Month: 290, Year: 2900, SeatPrice: 29, Support: "протягом 24 годин", Featured: true,
+	Pro: Tier{Name: "Про", Note: "Для студій, що ростуть. Одна ціна на всю команду.", Month: 290, Year: 2900, GiftMonths: 2, SeatPrice: 29, Support: "протягом 24 годин", Featured: true,
 		Limits: Limits{Members: 25, LogDays: 365, TeamsPerUser: 5}},
-	Agency: Tier{Name: "Агенція", Note: "Для великих агенцій: без обмежень і з повною історією.", Month: 990, Year: 9900, Support: "24 години + допомога з переїздом"},
+	Agency: Tier{Name: "Агенція", Note: "Для великих агенцій: без обмежень і з повною історією.", Month: 990, Year: 9900, GiftMonths: 2, Support: "24 години + допомога з переїздом"},
 }
 
 var ErrInvalid = errors.New("invalid plan catalog")
@@ -76,13 +78,14 @@ func (c *Catalog) Normalize() error {
 		d.Label, d.OfferCode = strings.TrimSpace(d.Label), strings.TrimSpace(d.OfferCode)
 		l := t.Limits
 		bad := t.Name == "" || len([]rune(t.Name)) > 40 || len([]rune(t.Note)) > 300 || len([]rune(t.Support)) > 120 ||
-			t.Month < 0 || t.Year < 0 || t.SeatPrice < 0 || t.Month > 1_000_000 || t.Year > 10_000_000 || t.SeatPrice > 100_000 ||
+			t.Month < 0 || t.Year < 0 || t.GiftMonths < 0 || t.GiftMonths > 11 || t.SeatPrice < 0 || t.Month > 1_000_000 || t.Year > 10_000_000 || t.SeatPrice > 100_000 ||
 			l.Members < 0 || l.LogDays < 0 || l.RequestsPerMonth < 0 || l.TeamsPerUser < 0 || l.TotpItems < 0 || l.TotpItems > 1_000_000 ||
 			l.Members > 100_000 || l.LogDays > 36_500 || l.RequestsPerMonth > 1_000_000 || l.TeamsPerUser > 1000 ||
 			d.Percent < 0 || d.Percent > 95 || len([]rune(d.Label)) > 60 || len(d.OfferCode) > 64 || strings.ContainsAny(d.OfferCode, "/?#& ")
 		if bad {
 			return ErrInvalid
 		}
+		t.Year = t.Month * (12 - t.GiftMonths)
 	}
 	if c.UsdRate == 0 {
 		c.UsdRate = DefaultUsdRate
@@ -90,7 +93,7 @@ func (c *Catalog) Normalize() error {
 	if c.UsdRate < 1 || c.UsdRate > 10_000 {
 		return ErrInvalid
 	}
-	c.Free.Month, c.Free.Year, c.Free.SeatPrice, c.Free.Discount = 0, 0, 0, Discount{}
+	c.Free.Month, c.Free.Year, c.Free.GiftMonths, c.Free.SeatPrice, c.Free.Discount = 0, 0, 0, 0, Discount{}
 	return nil
 }
 
@@ -109,8 +112,17 @@ func Load(ctx context.Context, q database.Querier) error {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return err
 	}
+	c.inferGiftMonths()
 	current.Store(&c)
 	return nil
+}
+
+func (c *Catalog) inferGiftMonths() {
+	for _, t := range []*Tier{&c.Pro, &c.Agency} {
+		if t.GiftMonths == 0 && t.Month > 0 && t.Year > 0 && t.Year < t.Month*12 {
+			t.GiftMonths = min(11, max(0, int(math.Round(12-float64(t.Year)/float64(t.Month)))))
+		}
+	}
 }
 
 func Save(ctx context.Context, q database.Querier, c Catalog) error {

@@ -46,6 +46,23 @@ func TestLimits(t *testing.T) {
 	}
 }
 
+func TestGiftMonths(t *testing.T) {
+	c := Default
+	c.Pro.Month, c.Pro.Year, c.Pro.GiftMonths = 200, 1, 3
+	if err := c.Normalize(); err != nil || c.Pro.Year != 1800 {
+		t.Fatalf("year not derived from gift months: %d %v", c.Pro.Year, err)
+	}
+	c.Pro.GiftMonths = 12
+	if err := c.Normalize(); err == nil {
+		t.Fatal("12 gift months accepted")
+	}
+	legacy := Catalog{Pro: Tier{Month: 200, Year: 2000}, Agency: Tier{Month: 700, Year: 8400}}
+	legacy.inferGiftMonths()
+	if legacy.Pro.GiftMonths != 2 || legacy.Agency.GiftMonths != 0 {
+		t.Fatalf("legacy gift months: %d %d", legacy.Pro.GiftMonths, legacy.Agency.GiftMonths)
+	}
+}
+
 func TestCatalog(t *testing.T) {
 	defer current.Store(current.Load())
 	c := Default
