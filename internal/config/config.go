@@ -28,6 +28,7 @@ type Config struct {
 	GumroadTest    bool
 	GumroadToken   string
 	GumroadProdID  string
+	GumroadURL     string
 	PaddleKey      string
 	PaddleClient   string
 	PaddleSecret   string
@@ -85,6 +86,7 @@ func Load() (Config, error) {
 		GumroadTest:    os.Getenv("GUMROAD_ACCEPT_TEST") == "true",
 		GumroadToken:   strings.TrimSpace(os.Getenv("GUMROAD_ACCESS_TOKEN")),
 		GumroadProdID:  strings.TrimSpace(os.Getenv("GUMROAD_PRODUCT_ID")),
+		GumroadURL:     env("GUMROAD_URL", "https://passtuck.gumroad.com/l/passtuck"),
 		PaddleKey:      strings.TrimSpace(os.Getenv("PADDLE_API_KEY")),
 		PaddleClient:   strings.TrimSpace(os.Getenv("PADDLE_CLIENT_TOKEN")),
 		PaddleSecret:   strings.TrimSpace(os.Getenv("PADDLE_WEBHOOK_SECRET")),

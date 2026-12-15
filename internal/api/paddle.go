@@ -327,8 +327,8 @@ func (s *Server) paddleRoutes(r *httpx.Router) {
 
 func (s *Server) billingConfig(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	if !s.paddleOn() {
-		return reply(w, 200, map[string]any{"provider": "gumroad"})
+	if s.activeProvider(r.Context()) != providerPaddle {
+		return reply(w, 200, map[string]any{"provider": providerGumroad})
 	}
 	return reply(w, 200, map[string]any{"provider": "paddle", "environment": s.paddle.Env(), "clientToken": s.Config.PaddleClient})
 }
@@ -439,6 +439,17 @@ func (s *Server) billingCheckout(w http.ResponseWriter, r *http.Request) error {
 	if current.live() {
 		return httpx.Fail(409, "subscription_exists")
 	}
+	if s.activeProvider(ctx) == providerGumroad {
+		if b.Seats > 0 {
+			return httpx.Fail(400, "seats_unavailable")
+		}
+		link, err := s.gumroadCheckoutURL(ctx, b, userID)
+		if err != nil {
+			return err
+		}
+		s.Log.Info("gumroad checkout", "org", b.OrgID, "plan", b.Plan, "period", b.Period)
+		return reply(w, 200, map[string]any{"provider": providerGumroad, "url": link})
+	}
 	snap, err := s.paddleCatalog(ctx, false)
 	if err != nil {
 		return err
@@ -489,7 +500,7 @@ func (s *Server) billingCheckout(w http.ResponseWriter, r *http.Request) error {
 	s.Log.Info("paddle checkout", "org", b.OrgID, "plan", b.Plan, "period", b.Period, "seats", b.Seats, "discount", disc.Percent, "txn", txn.ID)
 	checkout := s.Config.SiteURL + "/checkout?_ptxn=" + url.QueryEscape(txn.ID)
 	embed := s.Config.SiteURL + "/embed/checkout?_ptxn=" + url.QueryEscape(txn.ID) + "&ctm=" + url.QueryEscape(customer)
-	return reply(w, 200, map[string]any{"url": checkout, "embedUrl": embed, "transactionId": txn.ID, "discount": disc.Percent})
+	return reply(w, 200, map[string]any{"provider": providerPaddle, "url": checkout, "embedUrl": embed, "transactionId": txn.ID, "discount": disc.Percent})
 }
 
 func (s *Server) billingChange(w http.ResponseWriter, r *http.Request) error {

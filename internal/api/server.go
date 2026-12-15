@@ -107,6 +107,7 @@ func (s *Server) routes() {
 	s.chatRoutes(r)
 	s.billingRoutes(r)
 	s.paddleRoutes(r)
+	s.providerRoutes(r)
 	s.shareRoutes(r)
 	s.promoRoutes(r)
 	s.supportRoutes(r)

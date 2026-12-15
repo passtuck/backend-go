@@ -22,7 +22,7 @@ const billingGrace = 3 * 24 * time.Hour
 var recurrenceMonths = map[string]int{"monthly": 1, "quarterly": 3, "biannually": 6, "yearly": 12, "every_two_years": 24}
 
 type sale struct {
-	ID, Email, TeamEmail, Plan, Recurrence, Currency, OfferCode string
+	ID, Email, TeamEmail, Plan, Recurrence, Currency, OfferCode, OrgID string
 	Cents                                                       int
 	Test, Refunded, Recurring                                   bool
 }
@@ -61,6 +61,9 @@ func parseGumroadSale(f url.Values, product string, productID ...string) (sale, 
 			if p := strings.ToLower(strings.TrimSpace(v[0])); p == plans.Pro || p == plans.Agency {
 				s.Plan = p
 			}
+		}
+		if lk == "url_params[org]" && httpx.IsUUID(v[0]) {
+			s.OrgID = strings.ToLower(v[0])
 		}
 		if strings.Contains(lk, "passtuck") {
 			if e, ok := httpx.NormalizeEmail(v[0]); ok {
@@ -128,7 +131,7 @@ func (s *Server) gumroadPing(w http.ResponseWriter, r *http.Request) error {
 			status = "test"
 		default:
 			var err error
-			if orgID, err = ownedOrg(ctx, tx, sl.TeamEmail, sl.Email); err != nil {
+			if orgID, err = saleOrg(ctx, tx, sl); err != nil {
 				return err
 			}
 		}
@@ -241,6 +244,20 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func saleOrg(ctx context.Context, tx pgx.Tx, sl sale) (*string, error) {
+	if sl.OrgID != "" {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM orgs WHERE id = $1`, sl.OrgID).Scan(&id)
+		if err == nil {
+			return &id, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
+	return ownedOrg(ctx, tx, sl.TeamEmail, sl.Email)
 }
 
 func ownedOrg(ctx context.Context, tx pgx.Tx, emails ...string) (*string, error) {

@@ -307,6 +307,13 @@ CREATE TABLE IF NOT EXISTS plan_catalog (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS billing_settings (
+  id         boolean PRIMARY KEY DEFAULT true CHECK (id),
+  provider   text NOT NULL CHECK (provider IN ('paddle', 'gumroad')),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by text NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS root_admins (
   email      text PRIMARY KEY,
   added_by   text NOT NULL DEFAULT '',

@@ -20,6 +20,18 @@ func TestParseGumroadSale(t *testing.T) {
 	if !ok || s.Plan != "agency" || s.Recurrence != "yearly" || s.Cents != 12000 || s.TeamEmail != "owner@team.ua" {
 		t.Fatalf("parsed %+v ok=%v", s, ok)
 	}
+	if s.OrgID != "" {
+		t.Fatalf("org without url params: %q", s.OrgID)
+	}
+	f.Set("url_params[org]", "AAAAAAAA-0000-4000-8000-000000000001")
+	if s, _ = parseGumroadSale(f, "qgexra"); s.OrgID != "aaaaaaaa-0000-4000-8000-000000000001" {
+		t.Fatalf("org param not parsed: %q", s.OrgID)
+	}
+	f.Set("url_params[org]", "not-a-uuid")
+	if s, _ = parseGumroadSale(f, "qgexra"); s.OrgID != "" {
+		t.Fatalf("invalid org accepted: %q", s.OrgID)
+	}
+	f.Del("url_params[org]")
 	if _, ok := parseGumroadSale(f, "other"); ok {
 		t.Fatal("foreign product accepted")
 	}
