@@ -11,6 +11,7 @@ import (
 	"github.com/passtuck/backend-go/internal/access"
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/permissions"
+	"github.com/passtuck/backend-go/internal/plans"
 )
 
 type proposal struct {
@@ -242,11 +243,17 @@ func (s *Server) apply(ctx context.Context, tx pgx.Tx, r *http.Request, c *chang
 		return tag.RowsAffected() > 0, err
 	}
 	pstr := func(key string) string { v, _ := p[key].(string); return v }
+	totp, totpSet := p["hasTotp"].(bool)
 
 	switch c.kind {
 	case "item.create":
-		done, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (id) DO NOTHING`,
-			*c.itemID, c.projectID, pstr("meta"), pstr("secret"), author)
+		if totp {
+			if err := plans.CheckTotp(ctx, tx, c.orgID, 1); err != nil {
+				return err
+			}
+		}
+		done, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6) ON CONFLICT (id) DO NOTHING`,
+			*c.itemID, c.projectID, pstr("meta"), pstr("secret"), author, totp)
 		if err != nil {
 			return err
 		}
@@ -256,24 +263,51 @@ func (s *Server) apply(ctx context.Context, tx pgx.Tx, r *http.Request, c *chang
 		return log(c.projectID, c.itemID, "item.create", with(nil))
 	case "item.import":
 		items, _ := p["items"].([]any)
+		adding := 0
+		for _, raw := range items {
+			it, _ := raw.(map[string]any)
+			if v, _ := it["hasTotp"].(bool); v {
+				adding++
+			}
+		}
+		if err := plans.CheckTotp(ctx, tx, c.orgID, adding); err != nil {
+			return err
+		}
 		for _, raw := range items {
 			it, _ := raw.(map[string]any)
 			id, _ := it["id"].(string)
 			m, _ := it["meta"].(string)
 			sec, _ := it["secret"].(string)
-			if _, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (id) DO NOTHING`,
-				id, c.projectID, m, sec, author); err != nil {
+			flag, _ := it["hasTotp"].(bool)
+			if _, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6) ON CONFLICT (id) DO NOTHING`,
+				id, c.projectID, m, sec, author, flag); err != nil {
 				return err
 			}
 		}
 		return log(c.projectID, nil, "item.import", with(map[string]any{"count": len(items), "source": p["source"]}))
 	case "item.update":
 		rotated, _ := p["rotated"].(bool)
+		var flag *bool
+		if totpSet {
+			flag = &totp
+		}
+		if totp {
+			var had bool
+			if err := tx.QueryRow(ctx, `SELECT has_totp FROM items WHERE id = $1`, *c.itemID).Scan(&had); err != nil && err != pgx.ErrNoRows {
+				return err
+			}
+			if !had {
+				if err := plans.CheckTotp(ctx, tx, c.orgID, 1); err != nil {
+					return err
+				}
+			}
+		}
 		done, err := exec(`
 			UPDATE items SET meta = $2, secret = $3, updated_by = $4, updated_at = now(),
 			  rotate_after = CASE WHEN $5 THEN NULL ELSE rotate_after END,
-			  rotate_checked_at = CASE WHEN $5 THEN NULL ELSE rotate_checked_at END
-			WHERE id = $1 AND project_id = $6 AND deleted_at IS NULL`, *c.itemID, pstr("meta"), pstr("secret"), author, rotated, c.projectID)
+			  rotate_checked_at = CASE WHEN $5 THEN NULL ELSE rotate_checked_at END,
+			  has_totp = COALESCE($7, has_totp)
+			WHERE id = $1 AND project_id = $6 AND deleted_at IS NULL`, *c.itemID, pstr("meta"), pstr("secret"), author, rotated, c.projectID, flag)
 		if err != nil {
 			return err
 		}

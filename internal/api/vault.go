@@ -12,6 +12,7 @@ import (
 	"github.com/passtuck/backend-go/internal/database"
 	"github.com/passtuck/backend-go/internal/httpx"
 	"github.com/passtuck/backend-go/internal/permissions"
+	"github.com/passtuck/backend-go/internal/plans"
 )
 
 const TrashDays = 30
@@ -66,6 +67,7 @@ func (s *Server) vaultRoutes(r *httpx.Router) {
 	r.Handle("GET /api/projects/{id}/items", s.listItems)
 	r.Handle("POST /api/projects/{id}/items/bulk", s.bulkItems)
 	r.Handle("POST /api/projects/{id}/items", s.createItem)
+	r.Handle("POST /api/projects/{id}/items/totp", s.flagTotp)
 	r.Handle("GET /api/items/{id}/secret", s.revealSecret)
 	r.Handle("POST /api/items/{id}/events", s.itemEvent, httpx.Limit(120))
 	r.Handle("PUT /api/items/{id}", s.updateItem)
@@ -442,6 +444,13 @@ func (s *Server) restoreProject(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	var totp int
+	if err := s.DB.QueryRow(ctx, `SELECT count(*)::int FROM items WHERE project_id = $1 AND has_totp AND deleted_at IS NULL`, id).Scan(&totp); err != nil {
+		return err
+	}
+	if err := plans.CheckTotp(ctx, s.DB, p.OrgID, totp); err != nil {
+		return err
+	}
 	if _, err := s.DB.Exec(ctx, `UPDATE projects SET deleted_at = NULL, deleted_by = NULL WHERE id = $1`, id); err != nil {
 		return err
 	}
@@ -603,7 +612,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	rows, err := s.DB.Query(ctx, `
-		SELECT i.id, i.meta, i.rotate_after, i.created_at, i.updated_at, c.id, c.kind, u.email, c.created_by = $2, c.created_at
+		SELECT i.id, i.meta, i.rotate_after, i.created_at, i.updated_at, i.has_totp, c.id, c.kind, u.email, c.created_by = $2, c.created_at
 		FROM items i
 		LEFT JOIN pending_changes c ON c.item_id = i.id AND c.status = 'pending'
 		LEFT JOIN users u ON u.id = c.created_by
@@ -618,8 +627,9 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) error {
 			created, updated         time.Time
 			changeID, changeKind, by *string
 			mine                     *bool
+			hasTotp                  bool
 		)
-		if err := row.Scan(&itemID, &meta, &rotate, &created, &updated, &changeID, &changeKind, &by, &mine, &changeAt); err != nil {
+		if err := row.Scan(&itemID, &meta, &rotate, &created, &updated, &hasTotp, &changeID, &changeKind, &by, &mine, &changeAt); err != nil {
 			return nil, err
 		}
 		var pending *pendingInfo
@@ -628,7 +638,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) error {
 		}
 		return map[string]any{
 			"id": itemID, "meta": meta, "rotateAfter": httpx.NullTime(rotate),
-			"createdAt": httpx.TimeOf(created), "updatedAt": httpx.TimeOf(updated), "pending": pending,
+			"createdAt": httpx.TimeOf(created), "updatedAt": httpx.TimeOf(updated), "pending": pending, "hasTotp": hasTotp,
 		}, nil
 	})
 	if err != nil {
@@ -638,9 +648,48 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) error {
 }
 
 type newItem struct {
-	ID     string `json:"id"`
-	Meta   string `json:"meta"`
-	Secret string `json:"secret"`
+	ID      string `json:"id"`
+	Meta    string `json:"meta"`
+	Secret  string `json:"secret"`
+	HasTotp bool   `json:"hasTotp"`
+}
+
+func totpCount(items []newItem) int {
+	n := 0
+	for _, it := range items {
+		if it.HasTotp {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Server) flagTotp(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var b struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	valid := len(b.IDs) >= 1 && len(b.IDs) <= 1000
+	for _, x := range b.IDs {
+		valid = valid && httpx.IsUUID(x)
+	}
+	if err := httpx.Require(valid); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := s.Guard.Project(ctx, id, me(r), access.ProjectOpts{}); err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE items SET has_totp = true WHERE project_id = $1 AND id = ANY($2::uuid[]) AND NOT has_totp`, id, b.IDs); err != nil {
+		return err
+	}
+	return ok(w)
 }
 
 func (it newItem) valid() bool {
@@ -671,13 +720,16 @@ func (s *Server) bulkItems(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := plans.CheckTotp(ctx, s.DB, p.OrgID, totpCount(b.Items)); err != nil {
+		return err
+	}
 	if p.Gated() {
 		return s.propose(w, r, 200, proposal{OrgID: p.OrgID, ProjectID: id, Kind: "item.import", Payload: map[string]any{"items": b.Items, "source": b.Source}})
 	}
 	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
 		for _, it := range b.Items {
-			if _, err := tx.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $5)`,
-				it.ID, id, it.Meta, it.Secret, me(r)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6)`,
+				it.ID, id, it.Meta, it.Secret, me(r), it.HasTotp); err != nil {
 				return err
 			}
 		}
@@ -706,11 +758,16 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if p.Gated() {
-		return s.propose(w, r, 202, proposal{OrgID: p.OrgID, ProjectID: id, ItemID: &b.ID, Kind: "item.create", Payload: map[string]any{"meta": b.Meta, "secret": b.Secret}})
+	if b.HasTotp {
+		if err := plans.CheckTotp(ctx, s.DB, p.OrgID, 1); err != nil {
+			return err
+		}
 	}
-	if _, err := s.DB.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $5)`,
-		b.ID, id, b.Meta, b.Secret, me(r)); err != nil {
+	if p.Gated() {
+		return s.propose(w, r, 202, proposal{OrgID: p.OrgID, ProjectID: id, ItemID: &b.ID, Kind: "item.create", Payload: map[string]any{"meta": b.Meta, "secret": b.Secret, "hasTotp": b.HasTotp}})
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6)`,
+		b.ID, id, b.Meta, b.Secret, me(r), b.HasTotp); err != nil {
 		return err
 	}
 	if err := s.Guard.Log(r, s.DB, access.Entry{OrgID: p.OrgID, ProjectID: &id, ItemID: &b.ID, Action: "item.create"}); err != nil {
@@ -792,6 +849,7 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) error {
 		Meta    string `json:"meta"`
 		Secret  string `json:"secret"`
 		Rotated bool   `json:"rotated"`
+		HasTotp *bool  `json:"hasTotp"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
@@ -804,6 +862,17 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if b.HasTotp != nil && *b.HasTotp {
+		var had bool
+		if err := s.DB.QueryRow(ctx, `SELECT has_totp FROM items WHERE id = $1`, id).Scan(&had); err != nil {
+			return err
+		}
+		if !had {
+			if err := plans.CheckTotp(ctx, s.DB, p.OrgID, 1); err != nil {
+				return err
+			}
+		}
+	}
 	if p.Gated() {
 		var base time.Time
 		if err := s.DB.QueryRow(ctx, `SELECT updated_at FROM items WHERE id = $1`, id).Scan(&base); err != nil {
@@ -811,14 +880,15 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) error {
 		}
 		return s.propose(w, r, 200, proposal{
 			OrgID: p.OrgID, ProjectID: p.ProjectID, ItemID: &id, Kind: "item.update",
-			Payload: map[string]any{"meta": b.Meta, "secret": b.Secret, "rotated": b.Rotated}, BaseUpdatedAt: &base,
+			Payload: map[string]any{"meta": b.Meta, "secret": b.Secret, "rotated": b.Rotated, "hasTotp": b.HasTotp}, BaseUpdatedAt: &base,
 		})
 	}
 	if _, err := s.DB.Exec(ctx, `
 		UPDATE items SET meta = $2, secret = $3, updated_by = $4, updated_at = now(),
 		  rotate_after = CASE WHEN $5 THEN NULL ELSE rotate_after END,
-		  rotate_checked_at = CASE WHEN $5 THEN NULL ELSE rotate_checked_at END
-		WHERE id = $1`, id, b.Meta, b.Secret, me(r), b.Rotated); err != nil {
+		  rotate_checked_at = CASE WHEN $5 THEN NULL ELSE rotate_checked_at END,
+		  has_totp = COALESCE($6, has_totp)
+		WHERE id = $1`, id, b.Meta, b.Secret, me(r), b.Rotated, b.HasTotp); err != nil {
 		return err
 	}
 	if err := s.Guard.Log(r, s.DB, access.Entry{OrgID: p.OrgID, ProjectID: &p.ProjectID, ItemID: &id, Action: "item.update", Details: map[string]any{"rotated": b.Rotated}}); err != nil {
@@ -932,6 +1002,15 @@ func (s *Server) restoreItem(w http.ResponseWriter, r *http.Request) error {
 	p, err := s.Guard.Item(ctx, id, me(r), "delete", true)
 	if err != nil {
 		return err
+	}
+	var hasTotp bool
+	if err := s.DB.QueryRow(ctx, `SELECT has_totp FROM items WHERE id = $1`, id).Scan(&hasTotp); err != nil {
+		return err
+	}
+	if hasTotp {
+		if err := plans.CheckTotp(ctx, s.DB, p.OrgID, 1); err != nil {
+			return err
+		}
 	}
 	if _, err := s.DB.Exec(ctx, `UPDATE items SET deleted_at = NULL, deleted_by = NULL WHERE id = $1`, id); err != nil {
 		return err

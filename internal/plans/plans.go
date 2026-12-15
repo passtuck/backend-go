@@ -19,6 +19,7 @@ type Limits struct {
 	LogDays          int `json:"logDays"`
 	RequestsPerMonth int `json:"requestsPerMonth"`
 	TeamsPerUser     int `json:"teamsPerUser"`
+	TotpItems        int `json:"totpItems"`
 }
 
 func Valid(plan string) bool { return plan == Free || plan == Pro || plan == Agency }
@@ -95,6 +96,32 @@ func CheckRequest(ctx context.Context, q database.Querier, orgID string) error {
 	}
 	if n >= s.Limits.RequestsPerMonth {
 		return httpx.Fail(402, "plan_requests_limit")
+	}
+	return nil
+}
+
+func TotpItems(ctx context.Context, q database.Querier, orgID string) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `
+		SELECT count(*)::int FROM items i JOIN projects p ON p.id = i.project_id
+		WHERE p.org_id = $1 AND i.has_totp AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, orgID).Scan(&n)
+	return n, err
+}
+
+func CheckTotp(ctx context.Context, q database.Querier, orgID string, adding int) error {
+	if adding <= 0 {
+		return nil
+	}
+	s, err := Of(ctx, q, orgID)
+	if err != nil || s.Limits.TotpItems == 0 {
+		return err
+	}
+	n, err := TotpItems(ctx, q, orgID)
+	if err != nil {
+		return err
+	}
+	if n+adding > s.Limits.TotpItems {
+		return httpx.Fail(402, "plan_totp_limit")
 	}
 	return nil
 }

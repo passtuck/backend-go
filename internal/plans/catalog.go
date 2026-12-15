@@ -40,9 +40,9 @@ type Catalog struct {
 
 var Default = Catalog{
 	Free: Tier{Name: "Безкоштовний", Note: "Для невеликих команд і фрилансерів. Усі функції, без картки.", Support: "протягом 24 годин",
-		Limits: Limits{Members: 10, LogDays: 15, RequestsPerMonth: 10, TeamsPerUser: 1}},
+		Limits: Limits{Members: 10, LogDays: 15, RequestsPerMonth: 10, TeamsPerUser: 1, TotpItems: 10}},
 	Pro: Tier{Name: "Про", Note: "Для студій, що ростуть. Одна ціна на всю команду.", Month: 290, Year: 2900, SeatPrice: 29, Support: "протягом 24 годин", Featured: true,
-		Limits: Limits{Members: 25, LogDays: 90, TeamsPerUser: 5}},
+		Limits: Limits{Members: 25, LogDays: 365, TeamsPerUser: 5}},
 	Agency: Tier{Name: "Агенція", Note: "Для великих агенцій: без обмежень і з повною історією.", Month: 990, Year: 9900, Support: "24 години + допомога з переїздом"},
 }
 
@@ -73,7 +73,7 @@ func (c *Catalog) Normalize() error {
 		l := t.Limits
 		bad := t.Name == "" || len([]rune(t.Name)) > 40 || len([]rune(t.Note)) > 300 || len([]rune(t.Support)) > 120 ||
 			t.Month < 0 || t.Year < 0 || t.SeatPrice < 0 || t.Month > 1_000_000 || t.Year > 10_000_000 || t.SeatPrice > 100_000 ||
-			l.Members < 0 || l.LogDays < 0 || l.RequestsPerMonth < 0 || l.TeamsPerUser < 0 ||
+			l.Members < 0 || l.LogDays < 0 || l.RequestsPerMonth < 0 || l.TeamsPerUser < 0 || l.TotpItems < 0 || l.TotpItems > 1_000_000 ||
 			l.Members > 100_000 || l.LogDays > 36_500 || l.RequestsPerMonth > 1_000_000 || l.TeamsPerUser > 1000 ||
 			d.Percent < 0 || d.Percent > 95 || len([]rune(d.Label)) > 60 || len(d.OfferCode) > 64 || strings.ContainsAny(d.OfferCode, "/?#& ")
 		if bad {

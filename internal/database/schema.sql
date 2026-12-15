@@ -475,3 +475,5 @@ CREATE TABLE IF NOT EXISTS status_regions (
   checked_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (target, country)
 );
+
+ALTER TABLE items ADD COLUMN IF NOT EXISTS has_totp boolean NOT NULL DEFAULT false;

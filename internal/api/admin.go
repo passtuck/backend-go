@@ -238,6 +238,7 @@ const adminOrgSelect = `
 	       (SELECT count(*)::int FROM org_members m WHERE m.org_id = o.id AND m.status IN ('active', 'pending')),
 	       (SELECT count(*)::int FROM projects p WHERE p.org_id = o.id AND p.deleted_at IS NULL),
 	       (SELECT count(*)::int FROM items i JOIN projects p ON p.id = i.project_id WHERE p.org_id = o.id AND i.deleted_at IS NULL),
+	       (SELECT count(*)::int FROM items i JOIN projects p ON p.id = i.project_id WHERE p.org_id = o.id AND i.has_totp AND i.deleted_at IS NULL AND p.deleted_at IS NULL),
 	       (SELECT max(l.at) FROM access_log l WHERE l.org_id = o.id)
 	FROM orgs o`
 
@@ -247,16 +248,17 @@ func scanAdminOrg(row pgx.CollectableRow) (map[string]any, error) {
 		createdAt                       time.Time
 		until, lastActivity             *time.Time
 		extra, members, projects, items int
+		totp                            int
 		owner                           *string
 	)
-	if err := row.Scan(&id, &name, &createdAt, &plan, &until, &extra, &note, &owner, &members, &projects, &items, &lastActivity); err != nil {
+	if err := row.Scan(&id, &name, &createdAt, &plan, &until, &extra, &note, &owner, &members, &projects, &items, &totp, &lastActivity); err != nil {
 		return nil, err
 	}
 	effective := plans.Effective(plan, until, time.Now())
 	return map[string]any{
 		"id": id, "name": name, "createdAt": httpx.TimeOf(createdAt), "owner": owner,
 		"plan": effective, "storedPlan": plan, "until": until, "extraSeats": extra, "note": note,
-		"limits": plans.For(effective, extra), "members": members, "projects": projects, "items": items,
+		"limits": plans.For(effective, extra), "members": members, "projects": projects, "items": items, "totpItems": totp,
 		"lastActivity": lastActivity,
 	}, nil
 }

@@ -143,9 +143,13 @@ func (s *Server) listOrgs(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		totp, err := plans.TotpItems(r.Context(), s.DB, id)
+		if err != nil {
+			return err
+		}
 		o["plan"] = map[string]any{
 			"plan": st.Plan, "until": st.Until, "limits": st.Limits,
-			"usage": map[string]int{"members": seats, "requestsThisMonth": reqs},
+			"usage": map[string]int{"members": seats, "requestsThisMonth": reqs, "totpItems": totp},
 		}
 	}
 	return reply(w, 200, list(out))

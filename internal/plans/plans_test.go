@@ -28,10 +28,10 @@ func TestEffective(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
-	if l := For(Free, 5); l.Members != 10 || l.LogDays != 15 || l.RequestsPerMonth != 10 || l.TeamsPerUser != 1 {
+	if l := For(Free, 5); l.Members != 10 || l.LogDays != 15 || l.RequestsPerMonth != 10 || l.TeamsPerUser != 1 || l.TotpItems != 10 {
 		t.Fatalf("free limits: %+v", l)
 	}
-	if l := For(Pro, 4); l.Members != 29 || l.LogDays != 90 || l.RequestsPerMonth != 0 || l.TeamsPerUser != 5 {
+	if l := For(Pro, 4); l.Members != 29 || l.LogDays != 365 || l.RequestsPerMonth != 0 || l.TeamsPerUser != 5 || l.TotpItems != 0 {
 		t.Fatalf("pro limits: %+v", l)
 	}
 	if l := For(Agency, 0); l != (Limits{}) {
