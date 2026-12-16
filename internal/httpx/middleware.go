@@ -11,16 +11,36 @@ import (
 const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; " +
 	"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors https://web.telegram.org https://webk.telegram.org https://webz.telegram.org; form-action 'self'"
 
-var csp = contentSecurityPolicy
+const turnstileOrigin = "https://challenges.cloudflare.com"
+
+var (
+	csp       = contentSecurityPolicy
+	frames    []string
+	turnstile bool
+)
 
 func AllowFrames(origins ...string) {
-	list := []string{}
+	frames = frames[:0]
 	for _, o := range origins {
 		if o = strings.TrimRight(strings.TrimSpace(o), "/"); strings.HasPrefix(o, "https://") || strings.HasPrefix(o, "http://localhost") {
-			list = append(list, o)
+			frames = append(frames, o)
 		}
 	}
+	buildCSP()
+}
+
+func AllowTurnstile() {
+	turnstile = true
+	buildCSP()
+}
+
+func buildCSP() {
 	csp = contentSecurityPolicy
+	list := slices.Clone(frames)
+	if turnstile {
+		csp = strings.Replace(csp, "script-src 'self'", "script-src 'self' "+turnstileOrigin, 1)
+		list = append(list, turnstileOrigin)
+	}
 	if len(list) > 0 {
 		csp += "; frame-src " + strings.Join(list, " ")
 	}

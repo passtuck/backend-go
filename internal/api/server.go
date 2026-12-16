@@ -52,13 +52,17 @@ type Server struct {
 	paddle     *paddle.Client
 	pcat       paddleCatalog
 	pips       paddleIPs
+	captchaURL string
 }
 
 func New(d Deps) *Server {
-	s := &Server{Deps: d, router: httpx.NewRouter(d.Sessions, d.Log), loginFails: httpx.NewRateLimiter(loginFailWindow)}
+	s := &Server{Deps: d, router: httpx.NewRouter(d.Sessions, d.Log), loginFails: httpx.NewRateLimiter(loginFailWindow), captchaURL: turnstileVerifyURL}
 	if d.Config.PaddleKey != "" {
 		s.paddle = paddle.New(d.Config.PaddleKey)
 		httpx.AllowFrames(d.Config.SiteURL)
+	}
+	if s.captchaEnabled() {
+		httpx.AllowTurnstile()
 	}
 	s.routes()
 	return s

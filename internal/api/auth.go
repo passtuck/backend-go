@@ -29,6 +29,7 @@ func validLocale(l *string) bool { return l == nil || *l == "uk" || *l == "en" |
 
 func (s *Server) authRoutes(r *httpx.Router) {
 	r.Handle("POST /api/auth/prelogin", s.prelogin, httpx.Public(), httpx.Limit(30))
+	r.Handle("GET /api/auth/captcha", s.captchaConfig, httpx.Public(), httpx.Limit(60))
 	r.Handle("POST /api/auth/register", s.track("register", s.register), httpx.Public(), httpx.Limit(10))
 	r.Handle("POST /api/auth/login", s.track("login", s.login), httpx.Public(), httpx.Limit(10))
 	r.Handle("GET /api/me", s.me)
@@ -78,6 +79,7 @@ type registerBody struct {
 	PublicKey           string    `json:"publicKey"`
 	ProtectedPrivateKey string    `json:"protectedPrivateKey"`
 	Locale              *string   `json:"locale"`
+	Captcha             string    `json:"captcha"`
 	Org                 struct {
 		ID     string `json:"id"`
 		Name   string `json:"name"`
@@ -95,6 +97,9 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(httpx.IsUUID(b.UserID) && validEmail && httpx.IsB64(b.Salt) && b.KDF.Valid() && httpx.IsB64(b.AuthHash) &&
 		httpx.IsSmallCipher(b.ProtectedKey) && httpx.IsPublicKey(b.PublicKey) && httpx.IsSmallCipher(b.ProtectedPrivateKey) &&
 		httpx.IsUUID(b.Org.ID) && orgName != "" && len([]rune(orgName)) <= 100 && httpx.IsSealed(b.Org.OrgKey) && validLocale(b.Locale)); err != nil {
+		return err
+	}
+	if err := s.verifyCaptcha(r.Context(), b.Captcha, httpx.ClientIP(r)); err != nil {
 		return err
 	}
 	stored, err := security.HashSecret(b.AuthHash)

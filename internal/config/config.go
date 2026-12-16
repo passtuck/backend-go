@@ -39,6 +39,8 @@ type Config struct {
 	StatusMonitor  bool
 	StatusRegions  string
 	Globalping     string
+	TurnstileKey   string
+	TurnstileSite  string
 	TOTPKey        []byte
 }
 
@@ -97,6 +99,8 @@ func Load() (Config, error) {
 		StatusMonitor:  os.Getenv("STATUS_MONITOR") != "off",
 		StatusRegions:  strings.TrimSpace(os.Getenv("STATUS_REGIONS")),
 		Globalping:     strings.TrimSpace(os.Getenv("GLOBALPING_TOKEN")),
+		TurnstileKey:   strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
+		TurnstileSite:  strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
 	}, nil
 }
 
