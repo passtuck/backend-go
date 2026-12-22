@@ -229,9 +229,24 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	rows, err = s.DB.Query(ctx, `
+		SELECT page, sum(count)::int FROM signup_pages WHERE day > current_date - 30
+		GROUP BY page ORDER BY 2 DESC, page LIMIT 100`)
+	if err != nil {
+		return err
+	}
+	pages, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (map[string]any, error) {
+		var page string
+		var n int
+		err := row.Scan(&page, &n)
+		return map[string]any{"page": page, "count": n}, err
+	})
+	if err != nil {
+		return err
+	}
 	return reply(w, 200, map[string]any{
 		"users": users, "activeUsers30d": activeUsers, "orgs": orgs, "members": members, "projects": projects,
-		"items": items, "requests": requests, "byPlan": byPlan, "signups": signups, "newOrgs": newOrgs,
+		"items": items, "requests": requests, "byPlan": byPlan, "signupPages": list(pages), "signups": signups, "newOrgs": newOrgs,
 		"prices": map[string]int{plans.Pro: plans.Current().Pro.Month, plans.Agency: plans.Current().Agency.Month, "seat": plans.Current().Pro.SeatPrice},
 	})
 }

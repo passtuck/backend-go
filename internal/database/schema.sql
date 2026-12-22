@@ -517,3 +517,10 @@ CREATE TABLE IF NOT EXISTS paddle_subscriptions (
   updated_at              timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS paddle_subscriptions_org ON paddle_subscriptions(org_id);
+
+CREATE TABLE IF NOT EXISTS signup_pages (
+  day    date NOT NULL,
+  page   text NOT NULL,
+  count  integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, page)
+);

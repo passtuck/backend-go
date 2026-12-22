@@ -80,6 +80,7 @@ type registerBody struct {
 	ProtectedPrivateKey string    `json:"protectedPrivateKey"`
 	Locale              *string   `json:"locale"`
 	Captcha             string    `json:"captcha"`
+	From                string    `json:"from"`
 	Org                 struct {
 		ID     string `json:"id"`
 		Name   string `json:"name"`
@@ -127,8 +128,10 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		var err error
-		joined, err = claimEmailInvites(ctx, tx, b.UserID, email)
-		return err
+		if joined, err = claimEmailInvites(ctx, tx, b.UserID, email); err != nil {
+			return err
+		}
+		return countSignup(ctx, tx, b.From)
 	})
 	if err != nil {
 		if isUnique(err) {
@@ -140,6 +143,18 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) error {
 		s.Hub.Org(orgID)
 	}
 	return reply(w, 201, httpx.OK)
+}
+
+var signupPage = regexp.MustCompile(`^[a-z0-9][a-z0-9/-]{0,99}(~[a-z]{1,12})?$`)
+
+func countSignup(ctx context.Context, tx pgx.Tx, page string) error {
+	if !signupPage.MatchString(page) {
+		page = ""
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO signup_pages (day, page, count) VALUES (current_date, $1, 1)
+		ON CONFLICT (day, page) DO UPDATE SET count = signup_pages.count + 1`, page)
+	return err
 }
 
 func claimEmailInvites(ctx context.Context, tx pgx.Tx, userID, email string) ([]string, error) {
