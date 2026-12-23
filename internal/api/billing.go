@@ -23,8 +23,8 @@ var recurrenceMonths = map[string]int{"monthly": 1, "quarterly": 3, "biannually"
 
 type sale struct {
 	ID, Email, TeamEmail, Plan, Recurrence, Currency, OfferCode, OrgID string
-	Cents                                                       int
-	Test, Refunded, Recurring                                   bool
+	Cents                                                              int
+	Test, Refunded, Recurring                                          bool
 }
 
 func parseGumroadSale(f url.Values, product string, productID ...string) (sale, bool) {
