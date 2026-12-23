@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-8b74e8" alt="License: AGPL-3.0"></a>
+  <a href="https://www.bestpractices.dev/projects/18618"><img src="https://www.bestpractices.dev/projects/18618/badge" alt="OpenSSF Best Practices"></a>
   <img src="https://img.shields.io/badge/go-1.26-8b74e8" alt="Go 1.26">
   <img src="https://img.shields.io/badge/version-1.0.0-8b74e8" alt="Version 1.0.0">
   <img src="https://img.shields.io/badge/image-24%20MB-8b74e8" alt="Docker image 24 MB">
