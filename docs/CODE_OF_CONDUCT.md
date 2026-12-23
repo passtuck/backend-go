@@ -12,7 +12,7 @@ We pledge to act and interact in ways that contribute to an open, welcoming, div
 
 This code applies in every Passtuck space: issues, discussions, security reports, pull request comments, and any other channel where someone represents the project, such as an official account or an event.
 
-Passtuck is open source under the [AGPL-3.0](LICENSE). Issues, discussions and pull requests are welcome.
+Passtuck is open source under the [AGPL-3.0](../LICENSE). Issues, discussions and pull requests are welcome.
 
 ## Our standards
 

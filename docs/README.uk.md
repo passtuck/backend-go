@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="Passtuck на телефоні та в браузері" width="100%">
+  <img src="assets/banner.png" alt="Passtuck на телефоні та в браузері" width="100%">
 </p>
 
 <p align="center">
@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-8b74e8" alt="Ліцензія: AGPL-3.0"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-8b74e8" alt="Ліцензія: AGPL-3.0"></a>
   <a href="https://www.bestpractices.dev/projects/18618"><img src="https://www.bestpractices.dev/projects/18618/badge" alt="OpenSSF Best Practices"></a>
   <img src="https://img.shields.io/badge/go-1.26-8b74e8" alt="Go 1.26">
   <img src="https://img.shields.io/badge/version-1.0.0-8b74e8" alt="Версія 1.0.0">
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <b>Українська</b>
+  <a href="../README.md">English</a> · <b>Українська</b>
 </p>
 
 <p align="center">
@@ -48,7 +48,7 @@ Passtuck зберігає паролі команди, доступи до хо�
 
 Сервер — це один статичний бінарний файл Go з базою PostgreSQL. Він також може віддавати зібраний вебклієнт, тож увесь продукт працює в одному невеликому контейнері.
 
-> **Відкритий код.** Passtuck — вільне програмне забезпечення за ліцензією [GNU AGPL-3.0](LICENSE). Будь-хто може читати, запускати, змінювати й розгортати його на власному сервері. Інші частини: [app](https://github.com/passtuck/app) (вебклієнт і вся криптографія на боці клієнта), [extension](https://github.com/passtuck/extension) і [download](https://github.com/passtuck/download) (десктопний застосунок).
+> **Відкритий код.** Passtuck — вільне програмне забезпечення за ліцензією [GNU AGPL-3.0](../LICENSE). Будь-хто може читати, запускати, змінювати й розгортати його на власному сервері. Інші частини: [app](https://github.com/passtuck/app) (вебклієнт і вся криптографія на боці клієнта), [extension](https://github.com/passtuck/extension) і [download](https://github.com/passtuck/download) (десктопний застосунок).
 
 ## Можливості
 
@@ -131,7 +131,7 @@ Passtuck зберігає паролі команди, доступи до хо�
    └────────────────────────────┘
 ```
 
-Кожен запит до даних проходить через access guard: він перевіряє членство, вимогу 2FA й права на ресурс і записує журнал дій. Модель прав — це набір чистих функцій без звернень до бази, тому її легко тестувати. Повний опис — у [docs/architecture.uk.md](docs/architecture.uk.md).
+Кожен запит до даних проходить через access guard: він перевіряє членство, вимогу 2FA й права на ресурс і записує журнал дій. Модель прав — це набір чистих функцій без звернень до бази, тому її легко тестувати. Повний опис — у [docs/architecture.uk.md](architecture.uk.md).
 
 ## Локальний запуск
 
@@ -222,7 +222,7 @@ docs/                  Архітектура, довідник API, логот�
 
 Усі адреси починаються з `/api`, приймають і повертають JSON і вимагають `Authorization: Bearer <token>`, якщо не позначені як публічні. Помилки мають вигляд `{"error":"code"}` разом із HTTP-статусом.
 
-Повний довідник з усіма адресами, правами й лімітами — у [docs/api.uk.md](docs/api.uk.md).
+Повний довідник з усіма адресами, правами й лімітами — у [docs/api.uk.md](api.uk.md).
 
 ## Тести
 
@@ -266,6 +266,6 @@ E2E_URL=http://localhost:8080 npm run test:e2e
 
 Copyright © 2026 Passtuck.
 
-Passtuck поширюється за ліцензією [GNU Affero General Public License v3.0](LICENSE). Його можна використовувати, вивчати, змінювати й поширювати, зокрема запускати як сервіс. Якщо ви надаєте змінену версію іншим людям через мережу, ви маєте запропонувати їм її вихідний код на тих самих умовах. Юридично чинним є англійський текст ліцензії.
+Passtuck поширюється за ліцензією [GNU Affero General Public License v3.0](../LICENSE). Його можна використовувати, вивчати, змінювати й поширювати, зокрема запускати як сервіс. Якщо ви надаєте змінену версію іншим людям через мережу, ви маєте запропонувати їм її вихідний код на тих самих умовах. Юридично чинним є англійський текст ліцензії.
 
 Назва «Passtuck» і логотип — торговельні марки проєкту, ліцензія на код на них не поширюється. Публічний форк або сервіс має називатися інакше.

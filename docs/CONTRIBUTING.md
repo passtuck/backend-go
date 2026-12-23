@@ -27,6 +27,6 @@ Changes to encryption, authentication or access control get an extra careful rev
 
 ## License of contributions
 
-Passtuck is licensed under the [GNU AGPL-3.0](LICENSE). By opening a pull request you agree that your contribution is released under the same license.
+Passtuck is licensed under the [GNU AGPL-3.0](../LICENSE). By opening a pull request you agree that your contribution is released under the same license.
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).

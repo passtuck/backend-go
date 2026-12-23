@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.uk.md">Українська</a>
+  <b>English</b> · <a href="docs/README.uk.md">Українська</a>
 </p>
 
 <p align="center">
@@ -252,15 +252,15 @@ Memory grows temporarily during sign-ins, because every scrypt verification uses
 
 ## Security
 
-Please do not report vulnerabilities in public issues. See [SECURITY.md](SECURITY.md) for how to report them privately.
+Please do not report vulnerabilities in public issues. See [SECURITY.md](docs/SECURITY.md) for how to report them privately.
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ## Code of conduct
 
-Everyone taking part in issues and discussions is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Everyone taking part in issues and discussions is expected to follow the [Code of Conduct](docs/CODE_OF_CONDUCT.md).
 
 ## License
 
