@@ -17,7 +17,7 @@ Security fixes are released for the latest minor version. Please upgrade before 
 
 **Do not open a public issue, pull request or discussion for a security problem.**
 
-Report it privately through GitHub: open the **Security** tab of this repository and choose **Report a vulnerability**. Only the maintainers can see the report.
+Report it privately through GitHub: [open a private vulnerability report](https://github.com/passtuck/backend-go/security/advisories/new). Only the maintainers can see the report.
 
 Please include:
 - the affected version or commit
