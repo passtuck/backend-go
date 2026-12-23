@@ -648,11 +648,16 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) error {
 }
 
 type newItem struct {
-	ID      string `json:"id"`
-	Meta    string `json:"meta"`
-	Secret  string `json:"secret"`
-	HasTotp bool   `json:"hasTotp"`
+	ID         string  `json:"id"`
+	Meta       string  `json:"meta"`
+	Secret     string  `json:"secret"`
+	HasTotp    bool    `json:"hasTotp"`
+	PasskeyTag *string `json:"passkeyTag,omitempty"`
 }
+
+var passkeyTagRe = regexp.MustCompile(`^[a-f0-9]{16}$`)
+
+func validPasskeyTag(tag *string) bool { return tag == nil || passkeyTagRe.MatchString(*tag) }
 
 func totpCount(items []newItem) int {
 	n := 0
@@ -693,7 +698,7 @@ func (s *Server) flagTotp(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (it newItem) valid() bool {
-	return httpx.IsUUID(it.ID) && httpx.IsSmallCipher(it.Meta) && httpx.IsCipher(it.Secret)
+	return httpx.IsUUID(it.ID) && httpx.IsSmallCipher(it.Meta) && httpx.IsCipher(it.Secret) && validPasskeyTag(it.PasskeyTag)
 }
 
 func (s *Server) bulkItems(w http.ResponseWriter, r *http.Request) error {
@@ -728,8 +733,8 @@ func (s *Server) bulkItems(w http.ResponseWriter, r *http.Request) error {
 	}
 	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
 		for _, it := range b.Items {
-			if _, err := tx.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6)`,
-				it.ID, id, it.Meta, it.Secret, me(r), it.HasTotp); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp, passkey_tag) VALUES ($1, $2, $3, $4, $5, $5, $6, $7)`,
+				it.ID, id, it.Meta, it.Secret, me(r), it.HasTotp, it.PasskeyTag); err != nil {
 				return err
 			}
 		}
@@ -764,10 +769,10 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if p.Gated() {
-		return s.propose(w, r, 202, proposal{OrgID: p.OrgID, ProjectID: id, ItemID: &b.ID, Kind: "item.create", Payload: map[string]any{"meta": b.Meta, "secret": b.Secret, "hasTotp": b.HasTotp}})
+		return s.propose(w, r, 202, proposal{OrgID: p.OrgID, ProjectID: id, ItemID: &b.ID, Kind: "item.create", Payload: map[string]any{"meta": b.Meta, "secret": b.Secret, "hasTotp": b.HasTotp, "passkeyTag": b.PasskeyTag}})
 	}
-	if _, err := s.DB.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6)`,
-		b.ID, id, b.Meta, b.Secret, me(r), b.HasTotp); err != nil {
+	if _, err := s.DB.Exec(ctx, `INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp, passkey_tag) VALUES ($1, $2, $3, $4, $5, $5, $6, $7)`,
+		b.ID, id, b.Meta, b.Secret, me(r), b.HasTotp, b.PasskeyTag); err != nil {
 		return err
 	}
 	if err := s.Guard.Log(r, s.DB, access.Entry{OrgID: p.OrgID, ProjectID: &id, ItemID: &b.ID, Action: "item.create"}); err != nil {
@@ -776,7 +781,9 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request) error {
 	return reply(w, 201, httpx.OK)
 }
 
-var revealActions = []string{"show", "copy", "totp", "notes", "edit", "move"}
+var errPasskeyChanged = httpx.Fail(409, "passkey_changed")
+
+var revealActions = []string{"show", "copy", "totp", "notes", "edit", "move", "passkey"}
 
 func (s *Server) revealSecret(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, "id")
@@ -846,15 +853,17 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var b struct {
-		Meta    string `json:"meta"`
-		Secret  string `json:"secret"`
-		Rotated bool   `json:"rotated"`
-		HasTotp *bool  `json:"hasTotp"`
+		Meta        string  `json:"meta"`
+		Secret      string  `json:"secret"`
+		Rotated     bool    `json:"rotated"`
+		HasTotp     *bool   `json:"hasTotp"`
+		PasskeyTag  *string `json:"passkeyTag"`
+		PasskeyBase *string `json:"passkeyBase"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
 	}
-	if err := httpx.Require(httpx.IsSmallCipher(b.Meta) && httpx.IsCipher(b.Secret)); err != nil {
+	if err := httpx.Require(httpx.IsSmallCipher(b.Meta) && httpx.IsCipher(b.Secret) && validPasskeyTag(b.PasskeyTag) && validPasskeyTag(b.PasskeyBase)); err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -874,22 +883,32 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if p.Gated() {
-		var base time.Time
-		if err := s.DB.QueryRow(ctx, `SELECT updated_at FROM items WHERE id = $1`, id).Scan(&base); err != nil {
+		var (
+			base time.Time
+			tag  *string
+		)
+		if err := s.DB.QueryRow(ctx, `SELECT updated_at, passkey_tag FROM items WHERE id = $1`, id).Scan(&base, &tag); err != nil {
 			return err
+		}
+		if str(tag) != str(b.PasskeyBase) {
+			return errPasskeyChanged
 		}
 		return s.propose(w, r, 200, proposal{
 			OrgID: p.OrgID, ProjectID: p.ProjectID, ItemID: &id, Kind: "item.update",
-			Payload: map[string]any{"meta": b.Meta, "secret": b.Secret, "rotated": b.Rotated, "hasTotp": b.HasTotp}, BaseUpdatedAt: &base,
+			Payload: map[string]any{"meta": b.Meta, "secret": b.Secret, "rotated": b.Rotated, "hasTotp": b.HasTotp, "passkeyTag": b.PasskeyTag, "passkeyBase": b.PasskeyBase}, BaseUpdatedAt: &base,
 		})
 	}
-	if _, err := s.DB.Exec(ctx, `
+	tag, err := s.DB.Exec(ctx, `
 		UPDATE items SET meta = $2, secret = $3, updated_by = $4, updated_at = now(),
 		  rotate_after = CASE WHEN $5 THEN NULL ELSE rotate_after END,
 		  rotate_checked_at = CASE WHEN $5 THEN NULL ELSE rotate_checked_at END,
-		  has_totp = COALESCE($6, has_totp)
-		WHERE id = $1`, id, b.Meta, b.Secret, me(r), b.Rotated, b.HasTotp); err != nil {
+		  has_totp = COALESCE($6, has_totp), passkey_tag = $7
+		WHERE id = $1 AND passkey_tag IS NOT DISTINCT FROM $8`, id, b.Meta, b.Secret, me(r), b.Rotated, b.HasTotp, b.PasskeyTag, b.PasskeyBase)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errPasskeyChanged
 	}
 	if err := s.Guard.Log(r, s.DB, access.Entry{OrgID: p.OrgID, ProjectID: &p.ProjectID, ItemID: &id, Action: "item.update", Details: map[string]any{"rotated": b.Rotated}}); err != nil {
 		return err
@@ -952,9 +971,13 @@ func (s *Server) moveItem(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrInvalidRequest
 	}
 	if from.Gated() || to.Gated() {
+		var tag *string
+		if err := s.DB.QueryRow(ctx, `SELECT passkey_tag FROM items WHERE id = $1`, id).Scan(&tag); err != nil {
+			return err
+		}
 		return s.propose(w, r, 200, proposal{
 			OrgID: from.OrgID, ProjectID: from.ProjectID, ItemID: &id, Kind: "item.move",
-			Payload: map[string]any{"toProjectId": b.ProjectID, "meta": b.Meta, "secret": b.Secret},
+			Payload: map[string]any{"toProjectId": b.ProjectID, "meta": b.Meta, "secret": b.Secret, "passkeyBase": tag},
 		})
 	}
 	if _, err := s.DB.Exec(ctx, `UPDATE items SET project_id = $2, meta = $3, secret = $4, updated_by = $5, updated_at = now() WHERE id = $1`,

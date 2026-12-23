@@ -205,6 +205,8 @@ ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS session_id uuid;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_key text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_auth text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_created_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS secret_key_id text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS protected_secret_key text;
 
 CREATE TABLE IF NOT EXISTS totp_backup_codes (
   user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -484,6 +486,7 @@ CREATE TABLE IF NOT EXISTS status_regions (
 );
 
 ALTER TABLE items ADD COLUMN IF NOT EXISTS has_totp boolean NOT NULL DEFAULT false;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS passkey_tag text;
 
 ALTER TABLE orgs ADD COLUMN IF NOT EXISTS billing jsonb;
 CREATE TABLE IF NOT EXISTS paddle_events (

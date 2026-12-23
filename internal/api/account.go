@@ -234,7 +234,7 @@ func (s *Server) setRecovery(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if err := s.checkPassword(ctx, me(r), b.AuthHash, "invalid_password"); err != nil {
+	if err := s.checkPassword(r, b.AuthHash, "invalid_password"); err != nil {
 		return err
 	}
 	hashed, err := security.HashSecret(b.RecoveryAuth)
@@ -248,23 +248,30 @@ func (s *Server) setRecovery(w http.ResponseWriter, r *http.Request) error {
 	return ok(w)
 }
 
-func (s *Server) recoveryUser(ctx context.Context, email, recoveryAuth string) (string, string, error) {
+type recoveryAccount struct {
+	id, key              string
+	secretKeyID, wrapped *string
+}
+
+func (s *Server) recoveryUser(ctx context.Context, email, recoveryAuth string) (*recoveryAccount, error) {
 	var (
-		id       string
+		u        recoveryAccount
 		key, mac *string
 	)
-	err := s.DB.QueryRow(ctx, `SELECT id, recovery_key, recovery_auth FROM users WHERE email = $1`, email).Scan(&id, &key, &mac)
+	err := s.DB.QueryRow(ctx, `SELECT id, recovery_key, recovery_auth, secret_key_id, protected_secret_key FROM users WHERE email = $1`, email).
+		Scan(&u.id, &key, &mac, &u.secretKeyID, &u.wrapped)
 	if err != nil && err != pgx.ErrNoRows {
-		return "", "", err
+		return nil, err
 	}
 	if err == pgx.ErrNoRows || mac == nil || key == nil {
 		security.BurnTime(recoveryAuth)
-		return "", "", httpx.Fail(401, "invalid_recovery")
+		return nil, httpx.Fail(401, "invalid_recovery")
 	}
 	if !security.VerifySecret(recoveryAuth, *mac) {
-		return "", "", httpx.Fail(401, "invalid_recovery")
+		return nil, httpx.Fail(401, "invalid_recovery")
 	}
-	return id, *key, nil
+	u.key = *key
+	return &u, nil
 }
 
 func (s *Server) recoverStart(w http.ResponseWriter, r *http.Request) error {
@@ -279,16 +286,17 @@ func (s *Server) recoverStart(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(valid && httpx.IsB64(b.RecoveryAuth)); err != nil {
 		return err
 	}
-	_, key, err := s.recoveryUser(r.Context(), email, b.RecoveryAuth)
+	u, err := s.recoveryUser(r.Context(), email, b.RecoveryAuth)
 	if err != nil {
 		return err
 	}
-	return reply(w, 200, map[string]any{"recoveryKey": key})
+	return reply(w, 200, map[string]any{"recoveryKey": u.key, "secretKeyId": u.secretKeyID, "protectedSecretKey": u.wrapped})
 }
 
 func (s *Server) recoverComplete(w http.ResponseWriter, r *http.Request) error {
 	var b struct {
 		Email           string    `json:"email"`
+		SecretKeyID     *string   `json:"secretKeyId"`
 		RecoveryAuth    string    `json:"recoveryAuth"`
 		Salt            string    `json:"salt"`
 		KDF             httpx.KDF `json:"kdf"`
@@ -302,14 +310,15 @@ func (s *Server) recoverComplete(w http.ResponseWriter, r *http.Request) error {
 	}
 	email, valid := httpx.NormalizeEmail(b.Email)
 	if err := httpx.Require(valid && httpx.IsB64(b.RecoveryAuth) && httpx.IsB64(b.Salt) && b.KDF.Valid() && httpx.IsB64(b.AuthHash) &&
-		httpx.IsSmallCipher(b.ProtectedKey) && httpx.IsB64(b.NewRecoveryAuth) && httpx.IsSmallCipher(b.NewRecoveryKey)); err != nil {
+		httpx.IsSmallCipher(b.ProtectedKey) && httpx.IsB64(b.NewRecoveryAuth) && httpx.IsSmallCipher(b.NewRecoveryKey) && validSecretKeyID(b.SecretKeyID)); err != nil {
 		return err
 	}
 	ctx := r.Context()
-	userID, _, err := s.recoveryUser(ctx, email, b.RecoveryAuth)
+	u, err := s.recoveryUser(ctx, email, b.RecoveryAuth)
 	if err != nil {
 		return err
 	}
+	userID := u.id
 	auth, err := security.HashSecret(b.AuthHash)
 	if err != nil {
 		return err
@@ -320,16 +329,21 @@ func (s *Server) recoverComplete(w http.ResponseWriter, r *http.Request) error {
 	}
 	kdf, _ := json.Marshal(b.KDF)
 	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE users SET kdf_salt = $2, kdf_params = $3, auth_hash = $4, protected_key = $5,
-			  recovery_key = $6, recovery_auth = $7, recovery_created_at = now()
-			WHERE id = $1`, userID, b.Salt, kdf, auth, b.ProtectedKey, b.NewRecoveryKey, recovery); err != nil {
+			  recovery_key = $6, recovery_auth = $7, recovery_created_at = now(),
+			  secret_key_id = $8, protected_secret_key = CASE WHEN $8::text IS NULL THEN NULL ELSE protected_secret_key END
+			WHERE id = $1 AND ($8::text IS NULL OR secret_key_id = $8)`, userID, b.Salt, kdf, auth, b.ProtectedKey, b.NewRecoveryKey, recovery, b.SecretKeyID)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return httpx.Fail(409, "secret_key_changed")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM unlock_devices WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
-		_, err := s.Sessions.Revoke(ctx, tx, userID, sessions.RevokeOpts{})
+		_, err = s.Sessions.Revoke(ctx, tx, userID, sessions.RevokeOpts{})
 		return err
 	})
 	if err != nil {

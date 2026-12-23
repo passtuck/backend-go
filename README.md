@@ -194,6 +194,7 @@ All settings come from environment variables.
 | `GUMROAD_ACCEPT_TEST` | `false` | `true` lets Gumroad test purchases (the seller buying their own product) grant plans. For local testing only. |
 | `TRUST_PROXY` | `false` | Take the client address from `X-Forwarded-For`. Enable only behind a trusted reverse proxy. |
 | `TOKEN_TTL` | `8h` | Lifetime of a session token, for example `30m`, `8h` or `7d`. |
+| `SECRET_KEY` | `on` | Set to `off` to stop offering the secret key. Accounts that already use it keep working. |
 | `ICON_FALLBACK` | `on` | Set to `off` to stop using public icon services when a site has no icon. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON. |
 

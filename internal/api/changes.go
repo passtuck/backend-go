@@ -244,6 +244,22 @@ func (s *Server) apply(ctx context.Context, tx pgx.Tx, r *http.Request, c *chang
 	}
 	pstr := func(key string) string { v, _ := p[key].(string); return v }
 	totp, totpSet := p["hasTotp"].(bool)
+	optional := func(m map[string]any, key string) *string {
+		if v, ok := m[key].(string); ok {
+			return &v
+		}
+		return nil
+	}
+	samePasskeys := func() error {
+		var tag *string
+		if err := tx.QueryRow(ctx, `SELECT passkey_tag FROM items WHERE id = $1 FOR UPDATE`, *c.itemID).Scan(&tag); err != nil && err != pgx.ErrNoRows {
+			return err
+		}
+		if str(tag) != str(optional(p, "passkeyBase")) {
+			return errPasskeyChanged
+		}
+		return nil
+	}
 
 	switch c.kind {
 	case "item.create":
@@ -252,8 +268,8 @@ func (s *Server) apply(ctx context.Context, tx pgx.Tx, r *http.Request, c *chang
 				return err
 			}
 		}
-		done, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6) ON CONFLICT (id) DO NOTHING`,
-			*c.itemID, c.projectID, pstr("meta"), pstr("secret"), author, totp)
+		done, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp, passkey_tag) VALUES ($1, $2, $3, $4, $5, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+			*c.itemID, c.projectID, pstr("meta"), pstr("secret"), author, totp, optional(p, "passkeyTag"))
 		if err != nil {
 			return err
 		}
@@ -279,13 +295,16 @@ func (s *Server) apply(ctx context.Context, tx pgx.Tx, r *http.Request, c *chang
 			m, _ := it["meta"].(string)
 			sec, _ := it["secret"].(string)
 			flag, _ := it["hasTotp"].(bool)
-			if _, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp) VALUES ($1, $2, $3, $4, $5, $5, $6) ON CONFLICT (id) DO NOTHING`,
-				id, c.projectID, m, sec, author, flag); err != nil {
+			if _, err := exec(`INSERT INTO items (id, project_id, meta, secret, created_by, updated_by, has_totp, passkey_tag) VALUES ($1, $2, $3, $4, $5, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+				id, c.projectID, m, sec, author, flag, optional(it, "passkeyTag")); err != nil {
 				return err
 			}
 		}
 		return log(c.projectID, nil, "item.import", with(map[string]any{"count": len(items), "source": p["source"]}))
 	case "item.update":
+		if err := samePasskeys(); err != nil {
+			return err
+		}
 		rotated, _ := p["rotated"].(bool)
 		var flag *bool
 		if totpSet {
@@ -306,8 +325,8 @@ func (s *Server) apply(ctx context.Context, tx pgx.Tx, r *http.Request, c *chang
 			UPDATE items SET meta = $2, secret = $3, updated_by = $4, updated_at = now(),
 			  rotate_after = CASE WHEN $5 THEN NULL ELSE rotate_after END,
 			  rotate_checked_at = CASE WHEN $5 THEN NULL ELSE rotate_checked_at END,
-			  has_totp = COALESCE($7, has_totp)
-			WHERE id = $1 AND project_id = $6 AND deleted_at IS NULL`, *c.itemID, pstr("meta"), pstr("secret"), author, rotated, c.projectID, flag)
+			  has_totp = COALESCE($7, has_totp), passkey_tag = $8
+			WHERE id = $1 AND project_id = $6 AND deleted_at IS NULL`, *c.itemID, pstr("meta"), pstr("secret"), author, rotated, c.projectID, flag, optional(p, "passkeyTag"))
 		if err != nil {
 			return err
 		}
@@ -316,6 +335,9 @@ func (s *Server) apply(ctx context.Context, tx pgx.Tx, r *http.Request, c *chang
 		}
 		return log(c.projectID, c.itemID, "item.update", with(map[string]any{"rotated": rotated}))
 	case "item.move":
+		if err := samePasskeys(); err != nil {
+			return err
+		}
 		to := pstr("toProjectId")
 		var orgID string
 		if err := tx.QueryRow(ctx, `SELECT org_id FROM projects WHERE id = $1 AND deleted_at IS NULL`, to).Scan(&orgID); err != nil && err != pgx.ErrNoRows {

@@ -79,7 +79,7 @@ func (s *Server) telegramUnlink(w http.ResponseWriter, r *http.Request) error {
 type telegramUser struct {
 	id, email, salt, authHash, protectedKey, publicKey, protectedPrivateKey string
 	kdf                                                                     json.RawMessage
-	locale, totpSecret                                                      *string
+	locale, totpSecret, secretKeyID                                         *string
 	totpPolicy                                                              string
 	lastStep                                                                *int64
 	knownIP                                                                 bool
@@ -93,11 +93,11 @@ func (s *Server) telegramAccount(r *http.Request, initData string) (*telegramUse
 	var u telegramUser
 	err = s.DB.QueryRow(r.Context(), `
 		SELECT u.id, u.email, u.kdf_salt, u.kdf_params, u.auth_hash, u.protected_key, u.public_key, u.protected_private_key, u.locale,
-		       u.totp_secret, u.totp_last_step, u.totp_policy,
+		       u.totp_secret, u.totp_last_step, u.totp_policy, u.secret_key_id,
 		       EXISTS (SELECT 1 FROM user_ips i WHERE i.user_id = u.id AND i.ip = $2 AND i.seen_at > now() - interval '90 days')
 		FROM telegram_links t JOIN users u ON u.id = t.user_id WHERE t.tg_user_id = $1`, tgID, httpx.ClientIP(r)).
 		Scan(&u.id, &u.email, &u.salt, &u.kdf, &u.authHash, &u.protectedKey, &u.publicKey, &u.protectedPrivateKey, &u.locale,
-			&u.totpSecret, &u.lastStep, &u.totpPolicy, &u.knownIP)
+			&u.totpSecret, &u.lastStep, &u.totpPolicy, &u.secretKeyID, &u.knownIP)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, httpx.Fail(404, "telegram_not_linked")
 	}
@@ -118,7 +118,7 @@ func (s *Server) telegramPrelogin(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	return reply(w, 200, map[string]any{"email": u.email, "salt": u.salt, "kdf": u.kdf})
+	return reply(w, 200, map[string]any{"email": u.email, "salt": u.salt, "kdf": u.kdf, "secretKeyId": u.secretKeyID})
 }
 
 const telegramLoginNotice = "✅ Ви увійшли в Passtuck через Telegram.\n\n" +
@@ -127,9 +127,10 @@ const telegramLoginNotice = "✅ Ви увійшли в Passtuck через Tele
 
 func (s *Server) telegramLogin(w http.ResponseWriter, r *http.Request) error {
 	var b struct {
-		InitData string  `json:"initData"`
-		AuthHash string  `json:"authHash"`
-		TOTP     *string `json:"totp"`
+		InitData    string  `json:"initData"`
+		AuthHash    string  `json:"authHash"`
+		TOTP        *string `json:"totp"`
+		SecretKeyID *string `json:"secretKeyId"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
@@ -145,6 +146,11 @@ func (s *Server) telegramLogin(w http.ResponseWriter, r *http.Request) error {
 	if s.loginFails.Exceeded(u.email, maxLoginFails) || s.loginFails.Exceeded(failKey, maxLoginFails) {
 		security.BurnTime(b.AuthHash)
 		return httpx.ErrRateLimited
+	}
+	if u.secretKeyID != nil && b.SecretKeyID == nil {
+		security.BurnTime(b.AuthHash)
+		s.loginFails.Allow(failKey, maxLoginFails)
+		return httpx.Fail(401, "app_outdated")
 	}
 	if !security.VerifySecret(b.AuthHash, u.authHash) {
 		s.loginFails.Allow(failKey, maxLoginFails)

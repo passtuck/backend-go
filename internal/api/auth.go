@@ -33,6 +33,9 @@ func (s *Server) authRoutes(r *httpx.Router) {
 	r.Handle("POST /api/auth/register", s.track("register", s.register), httpx.Public(), httpx.Limit(10))
 	r.Handle("POST /api/auth/login", s.track("login", s.login), httpx.Public(), httpx.Limit(10))
 	r.Handle("GET /api/me", s.me)
+	r.Handle("GET /api/me/credentials", s.credentials, httpx.Limit(60), httpx.BannedBackup())
+	r.Handle("POST /api/me/credentials", s.checkCredentials, httpx.Limit(10), httpx.BannedBackup())
+	r.Handle("PUT /api/me/secret-key", s.track("secret_key.set", s.setSecretKey), httpx.Limit(10))
 	r.Handle("PUT /api/me/totp-policy", s.track("2fa.policy", s.setTotpPolicy))
 	r.Handle("PUT /api/me/locale", s.setLocale)
 	r.Handle("PUT /api/me/theme", s.setTheme)
@@ -54,19 +57,20 @@ func (s *Server) prelogin(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrInvalidRequest
 	}
 	var (
-		salt string
-		kdf  json.RawMessage
+		salt  string
+		kdf   json.RawMessage
+		keyID *string
 	)
-	err := s.DB.QueryRow(r.Context(), `SELECT kdf_salt, kdf_params FROM users WHERE email = $1`, email).Scan(&salt, &kdf)
+	err := s.DB.QueryRow(r.Context(), `SELECT kdf_salt, kdf_params, secret_key_id FROM users WHERE email = $1`, email).Scan(&salt, &kdf, &keyID)
 	if err == nil {
-		return reply(w, 200, map[string]any{"salt": salt, "kdf": kdf})
+		return reply(w, 200, map[string]any{"salt": salt, "kdf": kdf, "secretKeyId": keyID})
 	}
 	if err != pgx.ErrNoRows {
 		return err
 	}
 	mac := hmac.New(sha256.New, []byte(s.PreloginSecret))
 	mac.Write([]byte(email))
-	return reply(w, 200, map[string]any{"salt": base64.StdEncoding.EncodeToString(mac.Sum(nil)[:16]), "kdf": defaultKDF})
+	return reply(w, 200, map[string]any{"salt": base64.StdEncoding.EncodeToString(mac.Sum(nil)[:16]), "kdf": defaultKDF, "secretKeyId": nil})
 }
 
 type registerBody struct {
@@ -199,9 +203,10 @@ func claimEmailInvites(ctx context.Context, tx pgx.Tx, userID, email string) ([]
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var b struct {
-		Email    string  `json:"email"`
-		AuthHash string  `json:"authHash"`
-		TOTP     *string `json:"totp"`
+		Email       string  `json:"email"`
+		AuthHash    string  `json:"authHash"`
+		TOTP        *string `json:"totp"`
+		SecretKeyID *string `json:"secretKeyId"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
@@ -218,15 +223,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	var u struct {
 		id, authHash, protectedKey, publicKey, protectedPrivateKey, policy string
-		totpSecret, locale                                                 *string
+		totpSecret, locale, secretKeyID                                    *string
 		lastStep                                                           *int64
 		knownIP                                                            bool
 	}
 	err := s.DB.QueryRow(ctx, `
-		SELECT id, auth_hash, protected_key, public_key, protected_private_key, totp_secret, totp_last_step, locale, totp_policy,
+		SELECT id, auth_hash, protected_key, public_key, protected_private_key, totp_secret, totp_last_step, locale, totp_policy, secret_key_id,
 		       EXISTS (SELECT 1 FROM user_ips i WHERE i.user_id = users.id AND i.ip = $2 AND i.seen_at > now() - interval '90 days')
 		FROM users WHERE email = $1`, email, httpx.ClientIP(r)).
-		Scan(&u.id, &u.authHash, &u.protectedKey, &u.publicKey, &u.protectedPrivateKey, &u.totpSecret, &u.lastStep, &u.locale, &u.policy, &u.knownIP)
+		Scan(&u.id, &u.authHash, &u.protectedKey, &u.publicKey, &u.protectedPrivateKey, &u.totpSecret, &u.lastStep, &u.locale, &u.policy, &u.secretKeyID, &u.knownIP)
 	if err == pgx.ErrNoRows {
 		security.BurnTime(b.AuthHash)
 		s.loginFails.Allow(failKey, maxLoginFails)
@@ -234,6 +239,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err != nil {
 		return err
+	}
+	if u.secretKeyID != nil && b.SecretKeyID == nil {
+		security.BurnTime(b.AuthHash)
+		s.loginFails.Allow(failKey, maxLoginFails)
+		return httpx.Fail(401, "app_outdated")
 	}
 	if !security.VerifySecret(b.AuthHash, u.authHash) {
 		s.loginFails.Allow(failKey, maxLoginFails)
@@ -308,15 +318,15 @@ func (s *Server) consumeTOTP(ctx context.Context, userID, secret, code string, l
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	var (
 		email, policy, pub   string
-		tfa                  bool
+		tfa, secretKey       bool
 		locale, theme        *string
 		avatarAt, recoveryAt *time.Time
 		backupLeft           int
 	)
 	err := s.DB.QueryRow(r.Context(), `
-		SELECT email, public_key, totp_secret IS NOT NULL, locale, theme, avatar_updated_at, totp_policy, recovery_created_at,
+		SELECT email, public_key, totp_secret IS NOT NULL, locale, theme, avatar_updated_at, totp_policy, recovery_created_at, secret_key_id IS NOT NULL,
 		       (SELECT count(*)::int FROM totp_backup_codes c WHERE c.user_id = users.id AND c.used_at IS NULL)
-		FROM users WHERE id = $1`, me(r)).Scan(&email, &pub, &tfa, &locale, &theme, &avatarAt, &policy, &recoveryAt, &backupLeft)
+		FROM users WHERE id = $1`, me(r)).Scan(&email, &pub, &tfa, &locale, &theme, &avatarAt, &policy, &recoveryAt, &secretKey, &backupLeft)
 	if err == pgx.ErrNoRows {
 		return httpx.ErrUnauthorized
 	}
@@ -334,6 +344,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 		"totpPolicy":        policy,
 		"recoveryCreatedAt": httpx.NullTime(recoveryAt),
 		"backupCodesLeft":   backupLeft,
+		"secretKey":         secretKey,
+		"secretKeyOffered":  secretKey || !s.Config.SecretKeyOff,
 	})
 }
 
@@ -392,15 +404,16 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		Salt         string    `json:"salt"`
 		KDF          httpx.KDF `json:"kdf"`
 		ProtectedKey string    `json:"protectedKey"`
+		SecretKeyID  *string   `json:"secretKeyId"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
 	}
-	if err := httpx.Require(httpx.IsB64(b.AuthHash) && httpx.IsB64(b.NewAuthHash) && httpx.IsB64(b.Salt) && b.KDF.Valid() && httpx.IsSmallCipher(b.ProtectedKey)); err != nil {
+	if err := httpx.Require(httpx.IsB64(b.AuthHash) && httpx.IsB64(b.NewAuthHash) && httpx.IsB64(b.Salt) && b.KDF.Valid() && httpx.IsSmallCipher(b.ProtectedKey) && validSecretKeyID(b.SecretKeyID)); err != nil {
 		return err
 	}
 	ctx := r.Context()
-	if err := s.checkPassword(ctx, me(r), b.AuthHash, "invalid_password"); err != nil {
+	if err := s.checkPassword(r, b.AuthHash, "invalid_password"); err != nil {
 		return err
 	}
 	stored, err := security.HashSecret(b.NewAuthHash)
@@ -409,14 +422,20 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	}
 	kdf, _ := json.Marshal(b.KDF)
 	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE users SET kdf_salt = $1, kdf_params = $2, auth_hash = $3, protected_key = $4 WHERE id = $5`,
-			b.Salt, kdf, stored, b.ProtectedKey, me(r)); err != nil {
+		tag, err := tx.Exec(ctx, `
+			UPDATE users SET kdf_salt = $1, kdf_params = $2, auth_hash = $3, protected_key = $4
+			WHERE id = $5 AND secret_key_id IS NOT DISTINCT FROM $6`,
+			b.Salt, kdf, stored, b.ProtectedKey, me(r), b.SecretKeyID)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return httpx.Fail(409, "secret_key_changed")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM unlock_devices WHERE user_id = $1`, me(r)); err != nil {
 			return err
 		}
-		_, err := s.Sessions.Revoke(ctx, tx, me(r), sessions.RevokeOpts{Except: httpx.SessionID(r)})
+		_, err = s.Sessions.Revoke(ctx, tx, me(r), sessions.RevokeOpts{Except: httpx.SessionID(r)})
 		return err
 	})
 	if err != nil {
@@ -425,16 +444,25 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	return ok(w)
 }
 
-func (s *Server) checkPassword(ctx context.Context, userID, authHash, code string) error {
+func (s *Server) checkPassword(r *http.Request, authHash, code string) error {
 	var stored string
-	err := s.DB.QueryRow(ctx, `SELECT auth_hash FROM users WHERE id = $1`, userID).Scan(&stored)
+	err := s.DB.QueryRow(r.Context(), `SELECT auth_hash FROM users WHERE id = $1`, me(r)).Scan(&stored)
 	if err == pgx.ErrNoRows {
 		return httpx.ErrUnauthorized
 	}
 	if err != nil {
 		return err
 	}
+	return s.verifyPassword(r, authHash, stored, code)
+}
+
+func (s *Server) verifyPassword(r *http.Request, authHash, stored, code string) error {
+	failKey := "session|" + me(r) + "|" + httpx.SessionID(r)
+	if s.loginFails.Exceeded(failKey, maxLoginFails) {
+		return httpx.ErrRateLimited
+	}
 	if !security.VerifySecret(authHash, stored) {
+		s.loginFails.Allow(failKey, maxLoginFails)
 		return httpx.Fail(401, code)
 	}
 	return nil

@@ -42,6 +42,7 @@ type Config struct {
 	TurnstileKey   string
 	TurnstileSite  string
 	TOTPKey        []byte
+	SecretKeyOff   bool
 }
 
 func Load() (Config, error) {
@@ -70,8 +71,13 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("TOTP_ENCRYPTION_KEY: want 32 bytes in base64")
 		}
 	}
+	secretKey := strings.ToLower(strings.TrimSpace(env("SECRET_KEY", "on")))
+	if secretKey != "on" && secretKey != "off" {
+		return Config{}, fmt.Errorf("SECRET_KEY: want on or off")
+	}
 	return Config{
 		TOTPKey:        totpKey,
+		SecretKeyOff:   secretKey == "off",
 		AppName:        env("APP_NAME", "Passtuck"),
 		Addr:           net.JoinHostPort(os.Getenv("HOST"), strconv.Itoa(port)),
 		DatabaseURL:    env("DATABASE_URL", "postgres://passtuck:passtuck@localhost:5432/passtuck"),
