@@ -88,7 +88,7 @@ The server is a single static Go binary backed by PostgreSQL. It can also serve 
 | Master password → Argon2id (64 MiB, 3 passes) → HKDF | Client | Nothing |
 | HKDF → `authHash` | Client | `authHash`, stored as scrypt |
 | HKDF → `encKey` → encrypts the random 256-bit user key | Client | Encrypted user key |
-| ECDH P-256 key pair, private key encrypted with the user key | Client | Public key and encrypted private key |
+| ECDH P-256 + ML-KEM-768 hybrid key pair, private key encrypted with the user key | Client | Public key and encrypted private key |
 | Random key per team and per folder, sealed to each member's public key | Client | Sealed keys |
 | Every entry: AES-256-GCM with additional data bound to its ID | Client | Ciphertext only |
 
