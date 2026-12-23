@@ -141,6 +141,8 @@
 | PUT | `/items/{id}/favorite` | view | `{on}`. Favorites are personal. |
 | GET | `/orgs/{orgId}/favorites` | member | IDs of the caller's favorite entries. |
 | POST | `/orgs/{orgId}/vault-dump` | member · 10/min | `{purpose: "export" \| "audit"}` → every entry the caller can view, with encrypted secrets. Logged. |
+| POST | `/orgs/{orgId}/offline` | member · 120/min | `{since?}` → every entry the caller can view, for the desktop app's offline copy. `meta` and `secret` are included only for entries changed at or after `since`. Logged once a day. |
+| POST | `/orgs/{orgId}/offline/events` | member · 60/min | `{events: [{itemId, type, action?, field?, at}]}`, up to 500. Adds entries viewed offline to the log. |
 | GET | `/breach/{prefix}` | user | Have I Been Pwned range for a five-character SHA-1 prefix, as plain text. `502 breach_unavailable`. |
 | GET | `/icon/{domain}` | user | Cached website icon. `404 icon_not_found`. |
 

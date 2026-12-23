@@ -14,7 +14,7 @@ import (
 	"github.com/passtuck/backend-go/internal/security"
 )
 
-var itemTypes = []string{"login", "hosting", "ssh", "ftp", "database", "domain", "cms", "social", "note"}
+var itemTypes = []string{"login", "hosting", "ssh", "ftp", "database", "domain", "cms", "social", "card", "note"}
 
 func (s *Server) requestRoutes(r *httpx.Router) {
 	r.Handle("POST /api/projects/{id}/requests", s.createRequest)

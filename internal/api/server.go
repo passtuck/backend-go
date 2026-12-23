@@ -99,6 +99,7 @@ func (s *Server) routes() {
 	}
 	s.authRoutes(r)
 	s.accountRoutes(r)
+	s.offlineRoutes(r)
 	s.extensionRoutes(r)
 	s.orgRoutes(r)
 	s.vaultRoutes(r)

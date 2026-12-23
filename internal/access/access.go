@@ -12,7 +12,7 @@ import (
 	"github.com/passtuck/backend-go/internal/permissions"
 )
 
-var quietActions = map[string]bool{"item.reveal": true, "item.copy": true, "item.open": true}
+var quietActions = map[string]bool{"item.reveal": true, "item.copy": true, "item.open": true, "org.offline": true}
 
 type Guard struct {
 	db  *database.DB
