@@ -1,6 +1,6 @@
 #!/bin/bash -eu
 cd "$SRC/backend-go"
-go get github.com/AdamKorcz/go-118-fuzz-build/testing
+go get github.com/AdamKorcz/go-118-fuzz-build/testing@a70c2aa677fa
 mod=github.com/passtuck/backend-go/internal
 compile_native_go_fuzzer $mod/telegram FuzzVerifyInitData fuzz_verify_init_data
 compile_native_go_fuzzer $mod/telegram FuzzInitDataRoundTrip fuzz_init_data_round_trip
