@@ -589,3 +589,97 @@ func TestDeepHealthChecksTheDatabase(t *testing.T) {
 		t.Fatalf("deep health must report the database: %s", r.raw)
 	}
 }
+
+func TestEndingOtherSessionsTurnsOffQuickUnlockEverywhere(t *testing.T) {
+	e := newEnv(t)
+	u := e.register("mira")
+	login := func() string {
+		return e.expect(e.call("POST", "/api/auth/login", "", map[string]any{"email": u.email, "authHash": u.authHash}), 200, "login").body["token"].(string)
+	}
+	type device struct{ id, secret string }
+	add := func(token string) device {
+		b := e.expect(e.call("POST", "/api/unlock-devices", token, map[string]any{"method": "none"}), 200, "add device").body
+		return device{b["id"].(string), b["secret"].(string)}
+	}
+	unlock := func(d device, status int, what string) string {
+		token, _ := e.expect(e.call("POST", "/api/unlock-devices/"+d.id+"/unlock", "", map[string]any{"secret": d.secret}), status, what).body["token"].(string)
+		return token
+	}
+	others := func(token string, body map[string]any) {
+		e.expect(e.call("POST", "/api/sessions/revoke-others", token, body), 200, "end others")
+	}
+
+	lockedToken := login()
+	locked, mine := add(lockedToken), add(u.token)
+	e.expect(e.call("POST", "/api/auth/logout", lockedToken, map[string]any{}), 200, "lock the other device")
+	current := unlock(mine, 200, "unlock this device")
+	others(current, map[string]any{})
+	unlock(locked, 404, "locked device is turned off")
+	current = unlock(mine, 200, "this device stays without naming it")
+
+	locked = add(login())
+	fresh := login()
+	others(fresh, map[string]any{"keepDevice": mine.id})
+	unlock(locked, 404, "open device is turned off")
+	unlock(mine, 200, "named device stays")
+
+	stranger := e.register("nora")
+	theirs := add(stranger.token)
+	others(login(), map[string]any{})
+	unlock(mine, 404, "nothing stays when nothing is named")
+	unlock(theirs, 200, "another person is not touched")
+}
+
+func TestSessionLabels(t *testing.T) {
+	e := newEnv(t)
+	u, stranger := e.register("olha"), e.register("petro")
+	sessions := func(token string) []map[string]any {
+		var list []map[string]any
+		if err := json.Unmarshal(e.expect(e.call("GET", "/api/sessions", token, nil), 200, "sessions").raw, &list); err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	current := func(token string) (string, any) {
+		for _, s := range sessions(token) {
+			if s["current"] == true {
+				return s["id"].(string), s["label"]
+			}
+		}
+		t.Fatal("no current session")
+		return "", nil
+	}
+	put := func(token, id, label string, status int, what string) {
+		e.expect(e.call("PUT", "/api/sessions/"+id+"/label", token, map[string]any{"label": label}), status, what)
+	}
+	id, label := current(u.token)
+	if label != nil {
+		t.Fatalf("label = %v, want none", label)
+	}
+	put(stranger.token, id, "mine now", 404, "another person cannot label it")
+	put(u.token, id, strings.Repeat("я", 41), 400, "too long")
+	put(u.token, id, "a\nb", 400, "line break")
+	put(u.token, id, "  "+strings.Repeat("я", 40)+" ", 200, "longest label")
+	put(u.token, id, "Work laptop", 200, "label")
+	if _, label := current(u.token); label != "Work laptop" {
+		t.Fatalf("label = %v", label)
+	}
+
+	d := e.expect(e.call("POST", "/api/unlock-devices", u.token, map[string]any{"method": "none"}), 200, "add device").body
+	unlock := func() string {
+		return e.expect(e.call("POST", "/api/unlock-devices/"+d["id"].(string)+"/unlock", "", map[string]any{"secret": d["secret"]}), 200, "unlock").body["token"].(string)
+	}
+	again := unlock()
+	id, label = current(again)
+	if label != "Work laptop" {
+		t.Fatalf("label after unlock = %v", label)
+	}
+	put(again, id, "Home", 200, "rename")
+	if _, label := current(unlock()); label != "Home" {
+		t.Fatalf("renamed label after unlock = %v", label)
+	}
+	put(again, id, "", 200, "clear")
+	if _, label := current(unlock()); label != nil {
+		t.Fatalf("cleared label = %v", label)
+	}
+}

@@ -111,8 +111,8 @@ func (s *Server) createUnlockDevice(w http.ResponseWriter, r *http.Request) erro
 	}
 	var id string
 	if err := s.DB.QueryRow(ctx, `
-		INSERT INTO unlock_devices (user_id, method, secret, pin_hash, session_id, credential_id, credential_key, credential_alg, credential_origin)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		INSERT INTO unlock_devices (user_id, method, secret, pin_hash, session_id, credential_id, credential_key, credential_alg, credential_origin, label)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (SELECT label FROM sessions WHERE id = $5)) RETURNING id`,
 		me(r), b.Method, secret, pinHash, httpx.SessionID(r), credID, credKey, credAlg, credOrigin).Scan(&id); err != nil {
 		return err
 	}

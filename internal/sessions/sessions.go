@@ -75,8 +75,8 @@ func (s *Service) Open(ctx context.Context, q database.Querier, r *http.Request,
 		ua = ua[:400]
 	}
 	tag, err := q.Exec(ctx, `
-		INSERT INTO sessions (id, user_id, kind, ip, user_agent, unlock_device, expires_at)
-		SELECT $1, $2, $3, $4, $5, $6, $7 FROM users WHERE id = $2 AND banned_at IS NULL`,
+		INSERT INTO sessions (id, user_id, kind, ip, user_agent, unlock_device, expires_at, label)
+		SELECT $1, $2, $3, $4, $5, $6, $7, (SELECT d.label FROM unlock_devices d WHERE d.id = $6) FROM users WHERE id = $2 AND banned_at IS NULL`,
 		id, userID, kind, httpx.ClientIP(r), ua, unlockDevice, expires)
 	if err != nil {
 		return "", err
@@ -85,8 +85,15 @@ func (s *Service) Open(ctx context.Context, q database.Querier, r *http.Request,
 		return "", httpx.Fail(403, "banned")
 	}
 	if unlockDevice != nil {
-		if _, err := q.Exec(ctx, `UPDATE unlock_devices SET session_id = $2 WHERE id = $1`, *unlockDevice, id); err != nil {
+		tag, err := q.Exec(ctx, `UPDATE unlock_devices SET session_id = $2 WHERE id = $1`, *unlockDevice, id)
+		if err != nil {
 			return "", err
+		}
+		if tag.RowsAffected() != 1 {
+			if _, err := q.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, id); err != nil {
+				return "", err
+			}
+			return "", httpx.Fail(401, "unlock_revoked")
 		}
 	}
 	s.mark(id, "")
@@ -196,6 +203,23 @@ func (s *Service) Touch(ctx context.Context, sessionID string) {
 	}
 }
 
+func (s *Service) Label(ctx context.Context, userID, id, label string) (bool, error) {
+	var found bool
+	err := s.db.QueryRow(ctx, `
+		WITH marked AS (
+			UPDATE sessions SET label = $3 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND kind <> $4
+			RETURNING id, unlock_device
+		), device AS (
+			UPDATE unlock_devices d SET label = $3 FROM marked m
+			WHERE d.user_id = $2 AND (d.session_id = m.id OR d.id = m.unlock_device)
+		)
+		SELECT EXISTS (SELECT 1 FROM marked)`, id, userID, nullable(label), BanKind).Scan(&found)
+	if err == nil && found {
+		s.hub.User(userID, "sessions")
+	}
+	return found, err
+}
+
 type RevokeOpts struct {
 	ID         string
 	Except     string
@@ -239,13 +263,22 @@ func (s *Service) Revoke(ctx context.Context, q database.Querier, userID string,
 		}
 	}
 	s.forget(ids...)
-	if opts.Devices && len(ids) > 0 {
-		if _, err := q.Exec(ctx, `
+	switch {
+	case opts.Devices && opts.ID == "":
+		_, err = q.Exec(ctx, `
+			DELETE FROM unlock_devices d
+			WHERE d.user_id = $1 AND ($2::uuid IS NULL OR d.id <> $2)
+			  AND ($3::uuid IS NULL OR (d.session_id IS DISTINCT FROM $3
+			       AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = $3 AND s.unlock_device = d.id)))`,
+			userID, nullable(opts.KeepDevice), nullable(opts.Except))
+	case opts.Devices && len(ids) > 0:
+		_, err = q.Exec(ctx, `
 			DELETE FROM unlock_devices
 			WHERE user_id = $1 AND (session_id = ANY($2::uuid[]) OR id = ANY($3::uuid[])) AND ($4::uuid IS NULL OR id <> $4)`,
-			userID, ids, devices, nullable(opts.KeepDevice)); err != nil {
-			return 0, err
-		}
+			userID, ids, devices, nullable(opts.KeepDevice))
+	}
+	if err != nil {
+		return 0, err
 	}
 	if len(ids) > 0 {
 		s.hub.User(userID, "sessions")

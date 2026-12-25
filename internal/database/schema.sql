@@ -527,3 +527,6 @@ CREATE TABLE IF NOT EXISTS signup_pages (
   count  integer NOT NULL DEFAULT 0,
   PRIMARY KEY (day, page)
 );
+
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS label text;
+ALTER TABLE unlock_devices ADD COLUMN IF NOT EXISTS label text;

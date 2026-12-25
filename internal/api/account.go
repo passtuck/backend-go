@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/passtuck/backend-go/internal/access"
@@ -74,6 +75,7 @@ func useBackupCode(ctx context.Context, q database.Querier, userID, code string)
 func (s *Server) accountRoutes(r *httpx.Router) {
 	r.Handle("GET /api/sessions", s.listSessions)
 	r.Handle("DELETE /api/sessions/{id}", s.track("session.revoke", s.revokeSession))
+	r.Handle("PUT /api/sessions/{id}/label", s.labelSession)
 	r.Handle("POST /api/sessions/revoke-others", s.track("session.revoke_others", s.revokeOtherSessions))
 	r.Handle("POST /api/auth/logout", s.track("logout", s.logout), httpx.Banned())
 	r.Handle("POST /api/2fa/backup-codes", s.track("2fa.backup_codes", s.regenerateBackupCodes), httpx.Limit(10))
@@ -119,11 +121,12 @@ type sessionView struct {
 	CreatedAt  httpx.Time `json:"createdAt"`
 	LastSeenAt httpx.Time `json:"lastSeenAt"`
 	Current    bool       `json:"current"`
+	Label      *string    `json:"label"`
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.DB.Query(r.Context(), `
-		SELECT id, kind, ip, user_agent, created_at, last_seen_at FROM sessions
+		SELECT id, kind, ip, user_agent, created_at, last_seen_at, label FROM sessions
 		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() AND (CASE WHEN kind = 'extension' THEN last_seen_at > now() - interval '30 days' ELSE last_seen_at > now() - make_interval(secs => $2) END)
 		ORDER BY last_seen_at DESC`, me(r), s.Sessions.IdleSeconds())
 	if err != nil {
@@ -132,7 +135,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) error {
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (sessionView, error) {
 		var v sessionView
 		var created, seen time.Time
-		err := row.Scan(&v.ID, &v.Kind, &v.IP, &v.UserAgent, &created, &seen)
+		err := row.Scan(&v.ID, &v.Kind, &v.IP, &v.UserAgent, &created, &seen, &v.Label)
 		v.CreatedAt, v.LastSeenAt = httpx.TimeOf(created), httpx.TimeOf(seen)
 		v.Current = v.ID == httpx.SessionID(r)
 		return v, err
@@ -141,6 +144,33 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return reply(w, 200, list)
+}
+
+const maxSessionLabel = 40
+
+func (s *Server) labelSession(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var b struct {
+		Label string `json:"label"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	label := strings.TrimSpace(b.Label)
+	if err := httpx.Require(len([]rune(label)) <= maxSessionLabel && !strings.ContainsFunc(label, unicode.IsControl)); err != nil {
+		return err
+	}
+	found, err := s.Sessions.Label(r.Context(), me(r), id, label)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return httpx.ErrNotFound
+	}
+	return ok(w)
 }
 
 func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) error {
