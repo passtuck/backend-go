@@ -223,3 +223,36 @@ func TestSecretKeyRace(t *testing.T) {
 		t.Fatalf("want one winner, got %v", codes)
 	}
 }
+
+func TestSecretKeyDoesNotRevealAccounts(t *testing.T) {
+	e := newEnv(t)
+	with, without := 0, 0
+	for i := 0; i < 64 && (with < 2 || without < 2); i++ {
+		email := "nobody-" + uuid() + "@example.com"
+		id := e.secretKeyID(email)
+		if id != e.secretKeyID(email) {
+			t.Fatal("the answer for one email must not change")
+		}
+		want := "invalid_credentials"
+		if id == nil {
+			if without++; without > 2 {
+				continue
+			}
+		} else {
+			with++
+			want = "app_outdated"
+			if text := id.(string); !secretKeyIDRe.MatchString(text) {
+				t.Fatalf("a made-up id must look real, got %q", text)
+			}
+			if out := e.loginWith(email, b64(32), id); out.status != 401 || out.body["error"] != "invalid_credentials" {
+				t.Fatalf("login with a made-up id: %s", out.raw)
+			}
+		}
+		if out := e.loginWith(email, b64(32), nil); out.status != 401 || out.body["error"] != want {
+			t.Fatalf("want %s, got %s", want, out.raw)
+		}
+	}
+	if with == 0 || without == 0 {
+		t.Fatalf("unknown emails must look like both kinds of accounts, got %d with a key and %d without", with, without)
+	}
+}

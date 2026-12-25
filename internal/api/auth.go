@@ -68,9 +68,13 @@ func (s *Server) prelogin(w http.ResponseWriter, r *http.Request) error {
 	if err != pgx.ErrNoRows {
 		return err
 	}
+	return reply(w, 200, map[string]any{"salt": base64.StdEncoding.EncodeToString(s.preloginMAC(email)[:16]), "kdf": defaultKDF, "secretKeyId": s.decoySecretKeyID(email)})
+}
+
+func (s *Server) preloginMAC(text string) []byte {
 	mac := hmac.New(sha256.New, []byte(s.PreloginSecret))
-	mac.Write([]byte(email))
-	return reply(w, 200, map[string]any{"salt": base64.StdEncoding.EncodeToString(mac.Sum(nil)[:16]), "kdf": defaultKDF, "secretKeyId": nil})
+	mac.Write([]byte(text))
+	return mac.Sum(nil)
 }
 
 type registerBody struct {
@@ -235,6 +239,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err == pgx.ErrNoRows {
 		security.BurnTime(b.AuthHash)
 		s.loginFails.Allow(failKey, maxLoginFails)
+		if b.SecretKeyID == nil && s.decoySecretKeyID(email) != nil {
+			return httpx.Fail(401, "app_outdated")
+		}
 		return httpx.Fail(401, "invalid_credentials")
 	}
 	if err != nil {

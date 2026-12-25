@@ -15,6 +15,24 @@ var secretKeyIDRe = regexp.MustCompile(`^[A-Z0-9]{6}$`)
 
 func validSecretKeyID(id *string) bool { return id == nil || secretKeyIDRe.MatchString(*id) }
 
+const (
+	secretKeyAlphabet = "ABCDEFGHJKMNPQRSTVWXYZ0123456789"
+	decoyShare        = 64
+)
+
+func (s *Server) decoySecretKeyID(email string) *string {
+	sum := s.preloginMAC("secret-key|" + email)
+	if sum[0] >= decoyShare {
+		return nil
+	}
+	id := make([]byte, 6)
+	for i := range id {
+		id[i] = secretKeyAlphabet[sum[i+1]%32]
+	}
+	text := string(id)
+	return &text
+}
+
 func (s *Server) credentials(w http.ResponseWriter, r *http.Request) error {
 	var (
 		salt             string
